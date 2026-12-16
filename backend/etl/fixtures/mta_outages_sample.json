@@ -1,0 +1,30 @@
+[
+  {
+    "station": "Atlantic Av-Barclays Ctr",
+    "borough": "Bk",
+    "trainno": "B/D/N/Q/R/2/3/4/5",
+    "equipment": "EL306",
+    "equipmenttype": "EL",
+    "serving": "Manhattan-bound 2/3 platform to mezzanine for access to rest of complex",
+    "ADA": "Y",
+    "outagedate": "12/15/2026 08:15:00 AM",
+    "estimatedreturntoservice": "12/19/2026 06:00:00 PM",
+    "reason": "Repair",
+    "isupcomingoutage": "N",
+    "ismaintenanceoutage": "N"
+  },
+  {
+    "station": "14 St-Union Sq",
+    "borough": "M",
+    "trainno": "L/N/Q/R/W/4/5/6",
+    "equipment": "EL217",
+    "equipmenttype": "EL",
+    "serving": "14 St and 4th Av (NE corner) to mezzanine for L/N/Q/R/W service in both directions",
+    "ADA": "Y",
+    "outagedate": "01/15/2027 10:00:00 PM",
+    "estimatedreturntoservice": "01/16/2027 06:00:00 AM",
+    "reason": "Maintenance",
+    "isupcomingoutage": "Y",
+    "ismaintenanceoutage": "N"
+  }
+]
