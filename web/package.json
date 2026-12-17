@@ -1,6 +1,6 @@
 {
   "name": "streetlight-nyc-web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "dexie": "^4.0.10",
+    "lucide-react": "^0.469.0",
     "maplibre-gl": "^4.7.1",
     "next": "^15.1.6",
     "next-intl": "^3.26.3",
@@ -23,6 +24,9 @@
     "@types/node": "^22.10.5",
     "@types/react": "^19.0.4",
     "@types/react-dom": "^19.0.2",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3"
   }
 }

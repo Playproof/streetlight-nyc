@@ -2,10 +2,12 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { AlertTriangle, Camera, Check, X } from "lucide-react";
 import { offlineDb, type ActiveBreadcrumb } from "@/lib/offlineDb";
 import { stripExifAndEncodeWebP, type TranscodedWebP } from "@/lib/webpClient";
 import { acquireLiveGps, flushSubmissionOutbox } from "@/lib/api";
 import type { NearbyAsset } from "@/lib/types";
+import { TicketShieldIcon } from "./Icons";
 
 interface CameraCaptureModalProps {
   asset: NearbyAsset;
@@ -247,68 +249,104 @@ export function CameraCaptureModal({
   }
 
   return (
-    <div className="sl-modal-backdrop" role="dialog" aria-modal="true" data-testid="camera-modal">
-      <div className="sl-modal">
-        <div className="sl-modal-header">
-          <div>
-            <div className="sl-eyebrow">{asset.external_key}</div>
-            <h2>{t("modalTitle")}</h2>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      data-testid="camera-modal"
+    >
+      <div className="w-full max-w-xl rounded-2xl border border-sl-border bg-sl-surface text-sl-ink p-4 space-y-3 max-h-[92vh] overflow-y-auto shadow-sl-hud">
+        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-sl-border">
+          <div className="min-w-0">
+            <div className="text-xs font-mono text-sl-muted truncate">{asset.external_key}</div>
+            <h2 className="text-sm font-bold text-sl-ink">{t("modalTitle")}</h2>
           </div>
-          <button type="button" className="sl-btn" onClick={onClose}>
-            {t("closeBtn")}
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-8 px-2.5 rounded-lg border border-sl-border bg-sl-surface hover:bg-sl-surface-alt inline-flex items-center gap-1 text-xs font-semibold text-sl-ink shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>{t("closeBtn")}</span>
           </button>
         </div>
 
-        <div className="sl-privacy-banner">{t("privacyBanner")}</div>
+        <div className="rounded-xl border px-3 py-2 text-xs font-medium flex items-start gap-2 sl-badge-amber">
+          <TicketShieldIcon className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{t("privacyBanner")}</span>
+        </div>
 
         {isUnderground && !breadcrumbValid && (
-          <div className="sl-alert-box">{t("undergroundRequirement")}</div>
+          <div className="rounded-xl border px-3 py-2 text-xs font-semibold flex items-start gap-2 sl-badge-red">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{t("undergroundRequirement")}</span>
+          </div>
         )}
 
         {isAspSign && !anchorShot && (
-          <div className="sl-meta-tag">{t("aspSignAnchorRequirement")}</div>
+          <div className="rounded-xl border px-3 py-2 text-xs font-semibold sl-badge-cobalt">
+            {t("aspSignAnchorRequirement")}
+          </div>
         )}
 
         {!isUnderground && acquiringGps && (
-          <div className="sl-meta-tag">{t("gpsAcquiring")}</div>
+          <div className="rounded-xl border border-sl-border bg-sl-surface-alt px-3 py-2 text-xs font-medium text-sl-muted">
+            {t("gpsAcquiring")}
+          </div>
         )}
 
         {!isUnderground && !acquiringGps && !liveCoords && (
-          <div className="sl-alert-box" data-testid="gps-required-alert">
+          <div
+            className="rounded-xl border px-3 py-2 text-xs font-semibold sl-badge-red"
+            data-testid="gps-required-alert"
+          >
             {t("gpsRequired")}
           </div>
         )}
 
         {cameraErr ? (
-          <div className="sl-alert-box">{cameraErr}</div>
+          <div className="rounded-xl border px-3 py-2 text-xs font-semibold sl-badge-red">
+            {cameraErr}
+          </div>
         ) : (
-          <div className="sl-viewfinder-wrap">
+          <div className="relative rounded-xl border border-sl-border bg-[#0e1116] aspect-[4/3] overflow-hidden">
             <video
               ref={videoRef}
               autoPlay
               playsInline
               muted
-              className="sl-video"
+              className="w-full h-full object-cover"
               data-testid="live-camera-video"
             />
-            <div className="sl-reticle" aria-hidden="true" />
+            <div
+              className="absolute inset-[14%] rounded-lg border-2 border-dashed border-[#F59E0B] pointer-events-none"
+              aria-hidden="true"
+            />
           </div>
         )}
 
-        <div className="sl-capture-steps">
-          <div className="sl-step-box">
-            <div className="sl-step-title">{t("stepPrimary")}</div>
+        <div className={`grid gap-2.5 ${requiresAnchorShot ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1"}`}>
+          <div className="rounded-xl border border-sl-border bg-sl-bg p-2.5 space-y-2">
+            <div className="text-xs font-bold text-sl-ink">{t("stepPrimary")}</div>
             <button
               type="button"
-              className="sl-btn sl-btn-primary"
+              className="w-full h-8 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs font-bold transition disabled:opacity-45"
+              style={{
+                backgroundColor: primaryShot ? "var(--sl-emerald)" : "var(--sl-ink)",
+                color: primaryShot ? "#FFFFFF" : "var(--sl-bg)"
+              }}
               disabled={!cameraReady || compressing}
               onClick={() => captureVideoFrame("primary")}
               data-testid="shutter-primary-btn"
             >
-              {primaryShot ? t("retake") : t("shutterPrimary")}
+              {primaryShot ? <Check className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
+              <span>{primaryShot ? t("retake") : t("shutterPrimary")}</span>
             </button>
             {primaryShot && (
-              <div className="sl-meta-tag" data-testid="primary-webp-ready">
+              <div
+                className="px-2 py-1 rounded-md border text-xs font-semibold sl-badge-emerald"
+                data-testid="primary-webp-ready"
+              >
                 {t("compressedSize", {
                   kb: Math.max(1, Math.round(primaryShot.byteLength / 1024))
                 })}
@@ -317,25 +355,35 @@ export function CameraCaptureModal({
           </div>
 
           {requiresAnchorShot && (
-            <div className="sl-step-box">
-              <div className="sl-step-title">
+            <div className="rounded-xl border border-sl-border bg-sl-bg p-2.5 space-y-2">
+              <div className="text-xs font-bold text-sl-ink">
                 {isAspSign ? t("stepAnchorSign") : t("stepAnchor")}
               </div>
               <button
                 type="button"
-                className="sl-btn sl-btn-primary"
+                className="w-full h-8 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs font-bold transition disabled:opacity-45"
+                style={{
+                  backgroundColor: anchorShot ? "var(--sl-emerald)" : "var(--sl-ink)",
+                  color: anchorShot ? "#FFFFFF" : "var(--sl-bg)"
+                }}
                 disabled={!cameraReady || compressing}
                 onClick={() => captureVideoFrame("anchor")}
                 data-testid="shutter-anchor-btn"
               >
-                {anchorShot
-                  ? t("retake")
-                  : isAspSign
-                    ? t("shutterAnchorSign")
-                    : t("shutterAnchor")}
+                {anchorShot ? <Check className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
+                <span>
+                  {anchorShot
+                    ? t("retake")
+                    : isAspSign
+                      ? t("shutterAnchorSign")
+                      : t("shutterAnchor")}
+                </span>
               </button>
               {anchorShot && (
-                <div className="sl-meta-tag" data-testid="anchor-webp-ready">
+                <div
+                  className="px-2 py-1 rounded-md border text-xs font-semibold sl-badge-emerald"
+                  data-testid="anchor-webp-ready"
+                >
                   {t("compressedSize", {
                     kb: Math.max(1, Math.round(anchorShot.byteLength / 1024))
                   })}
@@ -345,38 +393,49 @@ export function CameraCaptureModal({
           )}
         </div>
 
-        {compressing && <div className="sl-meta-tag">{t("compressing")}</div>}
+        {compressing && (
+          <div className="text-xs font-semibold text-sl-muted">{t("compressing")}</div>
+        )}
 
-        <div className="sl-claim-panel">
-          <div className="sl-step-title">{t("claimSection")}</div>
+        <div className="pt-2.5 border-t border-sl-border space-y-2.5">
+          <div className="text-xs font-bold uppercase tracking-wider text-sl-muted">
+            {t("claimSection")}
+          </div>
 
           {asset.kind === "subway_platform_barrier" && (
-            <div className="sl-claim-controls">
-              <div className="sl-btn-group">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  className={`sl-btn ${barrierPresent ? "sl-btn-active" : ""}`}
+                  className={`h-8 px-3 rounded-full border text-xs font-semibold transition ${
+                    barrierPresent
+                      ? "bg-sl-ink text-sl-bg border-sl-ink"
+                      : "bg-sl-surface text-sl-ink border-sl-border"
+                  }`}
                   onClick={() => setBarrierPresent(true)}
                 >
                   {t("barrierPresentYes")}
                 </button>
                 <button
                   type="button"
-                  className={`sl-btn ${!barrierPresent ? "sl-btn-active" : ""}`}
+                  className={`h-8 px-3 rounded-full border text-xs font-semibold transition ${
+                    !barrierPresent
+                      ? "bg-sl-ink text-sl-bg border-sl-ink"
+                      : "bg-sl-surface text-sl-ink border-sl-border"
+                  }`}
                   onClick={() => setBarrierPresent(false)}
                 >
                   {t("barrierPresentNo")}
                 </button>
               </div>
               {barrierPresent && (
-                <div className="sl-claim-subgrid">
-                  <label className="sl-field">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="flex flex-col gap-1 text-xs font-semibold text-sl-ink">
                     <span>{t("barrierTypeLabel")}</span>
                     <select
                       value={barrierType}
-                      onChange={(e) =>
-                        setBarrierType(e.target.value as typeof barrierType)
-                      }
+                      onChange={(e) => setBarrierType(e.target.value as typeof barrierType)}
+                      className="h-9 rounded-lg border border-sl-border bg-sl-bg px-2.5 text-xs text-sl-ink"
                     >
                       <option value="yellow_steel_guard">{t("barrierTypeYellow")}</option>
                       <option value="mesh_fence">{t("barrierTypeMesh")}</option>
@@ -384,13 +443,14 @@ export function CameraCaptureModal({
                       <option value="other">{t("barrierTypeOther")}</option>
                     </select>
                   </label>
-                  <label className="sl-field">
+                  <label className="flex flex-col gap-1 text-xs font-semibold text-sl-ink">
                     <span>{t("conditionLabel")}</span>
                     <select
                       value={barrierCondition}
                       onChange={(e) =>
                         setBarrierCondition(e.target.value as typeof barrierCondition)
                       }
+                      className="h-9 rounded-lg border border-sl-border bg-sl-bg px-2.5 text-xs text-sl-ink"
                     >
                       <option value="intact">{t("conditionIntact")}</option>
                       <option value="damaged">{t("conditionDamaged")}</option>
@@ -403,43 +463,50 @@ export function CameraCaptureModal({
           )}
 
           {asset.kind === "elevator_escalator" && (
-            <div className="sl-btn-group">
-              <button
-                type="button"
-                className={`sl-btn ${elevatorStatus === "working" ? "sl-btn-active" : ""}`}
-                onClick={() => setElevatorStatus("working")}
-              >
-                {t("elevatorWorking")}
-              </button>
-              <button
-                type="button"
-                className={`sl-btn ${elevatorStatus === "out_of_service" ? "sl-btn-active" : ""}`}
-                onClick={() => setElevatorStatus("out_of_service")}
-              >
-                {t("elevatorOut")}
-              </button>
-              <button
-                type="button"
-                className={`sl-btn ${elevatorStatus === "restricted" ? "sl-btn-active" : ""}`}
-                onClick={() => setElevatorStatus("restricted")}
-              >
-                {t("elevatorRestricted")}
-              </button>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ["working", "elevatorWorking"],
+                  ["out_of_service", "elevatorOut"],
+                  ["restricted", "elevatorRestricted"]
+                ] as const
+              ).map(([val, key]) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={`h-8 px-3 rounded-full border text-xs font-semibold transition ${
+                    elevatorStatus === val
+                      ? "bg-sl-ink text-sl-bg border-sl-ink"
+                      : "bg-sl-surface text-sl-ink border-sl-border"
+                  }`}
+                  onClick={() => setElevatorStatus(val)}
+                >
+                  {t(key)}
+                </button>
+              ))}
             </div>
           )}
 
           {asset.kind === "subway_entrance" && (
-            <div className="sl-btn-group">
+            <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
-                className={`sl-btn ${entranceOpen ? "sl-btn-active" : ""}`}
+                className={`h-8 px-3 rounded-full border text-xs font-semibold transition ${
+                  entranceOpen
+                    ? "bg-sl-ink text-sl-bg border-sl-ink"
+                    : "bg-sl-surface text-sl-ink border-sl-border"
+                }`}
                 onClick={() => setEntranceOpen(true)}
               >
                 {t("entranceOpen")}
               </button>
               <button
                 type="button"
-                className={`sl-btn ${!entranceOpen ? "sl-btn-active" : ""}`}
+                className={`h-8 px-3 rounded-full border text-xs font-semibold transition ${
+                  !entranceOpen
+                    ? "bg-sl-ink text-sl-bg border-sl-ink"
+                    : "bg-sl-surface text-sl-ink border-sl-border"
+                }`}
                 onClick={() => setEntranceOpen(false)}
               >
                 {t("entranceClosed")}
@@ -448,8 +515,8 @@ export function CameraCaptureModal({
           )}
 
           {isAspSign && (
-            <div className="sl-claim-controls">
-              <div className="sl-btn-group">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap gap-1.5">
                 {(
                   [
                     ["missing_sign", "aspSignMissing"],
@@ -463,7 +530,11 @@ export function CameraCaptureModal({
                   <button
                     key={val}
                     type="button"
-                    className={`sl-btn sl-btn-compact ${aspDiscrepancy === val ? "sl-btn-active" : ""}`}
+                    className={`h-8 px-3 rounded-full border text-xs font-semibold transition ${
+                      aspDiscrepancy === val
+                        ? "bg-sl-ink text-sl-bg border-sl-ink"
+                        : "bg-sl-surface text-sl-ink border-sl-border hover:bg-sl-surface-alt"
+                    }`}
                     onClick={() => setAspDiscrepancy(val)}
                     data-testid={`asp-sign-claim-${val}`}
                   >
@@ -471,12 +542,12 @@ export function CameraCaptureModal({
                   </button>
                 ))}
               </div>
-              <label className="sl-field">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-sl-ink">
                 <span>{t("aspSignNoteLabel")}</span>
                 <input
                   type="text"
                   maxLength={160}
-                  className="sl-input"
+                  className="h-9 rounded-lg border border-sl-border bg-sl-bg px-3 text-xs text-sl-ink outline-none focus:border-sl-border-strong"
                   value={aspSignNote}
                   onChange={(e) => setAspSignNote(e.target.value)}
                   placeholder={t("aspSignNotePlaceholder")}
@@ -487,11 +558,15 @@ export function CameraCaptureModal({
           )}
 
           {isAspBlockface && (
-            <div className="sl-claim-controls">
-              <div className="sl-btn-group">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  className={`sl-btn sl-btn-compact ${aspMode === "broom_sighting" ? "sl-btn-active" : ""}`}
+                  className={`h-8 px-3 rounded-full border text-xs font-semibold transition ${
+                    aspMode === "broom_sighting"
+                      ? "bg-sl-ink text-sl-bg border-sl-ink"
+                      : "bg-sl-surface text-sl-ink border-sl-border"
+                  }`}
                   onClick={() => setAspMode("broom_sighting")}
                   data-testid="asp-mode-sighting-btn"
                 >
@@ -499,7 +574,11 @@ export function CameraCaptureModal({
                 </button>
                 <button
                   type="button"
-                  className={`sl-btn sl-btn-compact ${aspMode === "curb_audit" ? "sl-btn-active" : ""}`}
+                  className={`h-8 px-3 rounded-full border text-xs font-semibold transition ${
+                    aspMode === "curb_audit"
+                      ? "bg-sl-ink text-sl-bg border-sl-ink"
+                      : "bg-sl-surface text-sl-ink border-sl-border"
+                  }`}
                   onClick={() => setAspMode("curb_audit")}
                   data-testid="asp-mode-audit-btn"
                 >
@@ -507,40 +586,49 @@ export function CameraCaptureModal({
                 </button>
               </div>
               {aspMode === "broom_sighting" ? (
-                <div className="sl-meta-tag">{t("aspVerdictBroomSpotted")}</div>
+                <div className="inline-block px-2.5 py-1 rounded-full border text-xs font-semibold sl-badge-amber">
+                  {t("aspVerdictBroomSpotted")}
+                </div>
               ) : (
-                <div className="sl-btn-group">
-                  <button
-                    type="button"
-                    className={`sl-btn sl-btn-compact ${aspCurbVerdict === "swept_clean" ? "sl-btn-active" : ""}`}
-                    onClick={() => setAspCurbVerdict("swept_clean")}
-                  >
-                    {t("aspVerdictSweptClean")}
-                  </button>
-                  <button
-                    type="button"
-                    className={`sl-btn sl-btn-compact ${aspCurbVerdict === "center_lane_bypass" ? "sl-btn-active" : ""}`}
-                    onClick={() => setAspCurbVerdict("center_lane_bypass")}
-                  >
-                    {t("aspVerdictCenterBypass")}
-                  </button>
-                  <button
-                    type="button"
-                    className={`sl-btn sl-btn-compact ${aspCurbVerdict === "ghost_no_show" ? "sl-btn-active" : ""}`}
-                    onClick={() => setAspCurbVerdict("ghost_no_show")}
-                  >
-                    {t("aspVerdictGhostNoShow")}
-                  </button>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ["swept_clean", "aspVerdictSweptClean"],
+                      ["center_lane_bypass", "aspVerdictCenterBypass"],
+                      ["ghost_no_show", "aspVerdictGhostNoShow"]
+                    ] as const
+                  ).map(([val, key]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`h-8 px-3 rounded-full border text-xs font-semibold transition ${
+                        aspCurbVerdict === val
+                          ? "bg-sl-ink text-sl-bg border-sl-ink"
+                          : "bg-sl-surface text-sl-ink border-sl-border"
+                      }`}
+                      onClick={() => setAspCurbVerdict(val)}
+                    >
+                      {t(key)}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
           )}
         </div>
 
-        <div className="sl-modal-footer">
+        <div className="pt-2 border-t border-sl-border flex items-center justify-end gap-2">
           <button
             type="button"
-            className="sl-btn sl-btn-primary sl-btn-full"
+            onClick={onClose}
+            className="h-9 px-4 rounded-lg border border-sl-border text-xs font-semibold text-sl-ink hover:bg-sl-surface-alt"
+          >
+            {t("closeBtn")}
+          </button>
+          <button
+            type="button"
+            className="h-9 px-4 rounded-lg text-white text-xs font-bold hover:opacity-90 disabled:opacity-40 transition"
+            style={{ backgroundColor: "var(--sl-emerald)" }}
             disabled={!canSubmit}
             onClick={handleQueueAndSync}
             data-testid="submit-capture-btn"

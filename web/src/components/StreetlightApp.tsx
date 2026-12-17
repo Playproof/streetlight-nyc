@@ -2,10 +2,9 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { CheckSquare, Inbox, MapPin, X } from "lucide-react";
 import {
-  API_BASE,
   acquireLiveGps,
   apiFetch,
   fetchAspCalendarWithOfflineFallback,
@@ -15,9 +14,9 @@ import {
   logoutSession,
   mintUndergroundSessionToken,
   requestMagicLink,
-  verifyMagicLink,
-  type OutboxErrorCode
+  verifyMagicLink
 } from "@/lib/api";
+import { isInsideNyc } from "@/lib/geosearch";
 import {
   offlineDb,
   type ActiveBreadcrumb,
@@ -30,46 +29,22 @@ import type {
   SuiteApp,
   UserProfile
 } from "@/lib/types";
+import { AssetCard } from "./AssetCard";
+import { AuthDrawer } from "./AuthDrawer";
 import { CameraCaptureModal } from "./CameraCaptureModal";
+import { HeaderBar } from "./HeaderBar";
 import { MapCanvas } from "./MapCanvas";
-import { MtaBullet } from "./MtaBullet";
+import { OnboardingInlineBanner, OnboardingModal } from "./OnboardingModal";
+import { OutboxPanel } from "./OutboxPanel";
 import { SwipeQueuePanel } from "./SwipeQueuePanel";
 import { TicketShieldModal } from "./TicketShieldModal";
 
-const NYC_PRESETS = {
-  astoria: { lat: 40.775036, lon: -73.912034 },
-  barclays: { lat: 40.683905, lon: -73.978879 },
-  unionsq: { lat: 40.73501, lon: -73.99015 },
-  clinton: { lat: 40.691054, lon: -73.99391 },
-  sterling: { lat: 40.662534, lon: -73.960413 },
-  eighthAve: { lat: 40.737792, lon: -74.004558 },
-  astoriaCurb: { lat: 40.775048, lon: -73.911903 }
+const DEFAULT_CENTERS: Record<SuiteApp, { lat: number; lon: number }> = {
+  transit: { lat: 40.775036, lon: -73.912034 }, // Astoria-Ditmars (Elevated)
+  asp: { lat: 40.691054, lon: -73.99391 } // Clinton St (Brooklyn Heights)
 };
 
-function dayBulletColor(badge: string): { bg: string; fg: string } {
-  const b = badge.toUpperCase();
-  if (b.includes("M·TH") || b === "MON") return { bg: "#0039A6", fg: "#FFFFFF" };
-  if (b.includes("TU·F") || b === "TUE") return { bg: "#FF6319", fg: "#FFFFFF" };
-  if (b.includes("W·SA") || b === "WED") return { bg: "#00933C", fg: "#FFFFFF" };
-  if (b.includes("M–SA") || b.includes("M–F")) return { bg: "#B933AD", fg: "#FFFFFF" };
-  return { bg: "#FCCC0A", fg: "#0A0A0B" };
-}
-
-function normalizeStructureKey(raw: string | null | undefined): string {
-  const s = (raw || "Subway").replace(/\s+/g, "");
-  if (
-    s === "Subway" ||
-    s === "Elevated" ||
-    s === "AtGrade" ||
-    s === "OpenCut" ||
-    s === "Viaduct" ||
-    s === "Embankment" ||
-    s === "Curb"
-  ) {
-    return s;
-  }
-  return "Subway";
-}
+const ONBOARDING_STORAGE_KEY = "streetlight_onboarding_dismissed_v1";
 
 function b64UrlToBytes(b64url: string): Uint8Array {
   const padded = b64url.replace(/-/g, "+").replace(/_/g, "/");
@@ -101,16 +76,14 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
   const isAsp = suiteApp === "asp";
 
   const tHeader = useTranslations("header");
-  const tStructures = useTranslations("structures");
   const tAuth = useTranslations("auth");
   const tBread = useTranslations("breadcrumb");
   const tMap = useTranslations("map");
-  const tAsp = useTranslations("asp");
-  const tOutbox = useTranslations("outbox");
 
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<"map" | "review" | "outbox">("map");
+  const [mobileSheet, setMobileSheet] = useState<"peek" | "half" | "full">("half");
 
   const [user, setUser] = useState<UserProfile | null>(null);
   const [showAuthDrawer, setShowAuthDrawer] = useState(false);
@@ -121,14 +94,17 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [gpsErrorBanner, setGpsErrorBanner] = useState<string | null>(null);
 
-  const [center, setCenter] = useState<{ lat: number; lon: number }>(
-    isAsp ? NYC_PRESETS.clinton : NYC_PRESETS.astoria
-  );
+  const [showOnboardingModal, setShowOnboardingModal] = useState(false);
+  const [showOnboardingInline, setShowOnboardingInline] = useState(false);
+
+  const [center, setCenter] = useState<{ lat: number; lon: number }>(DEFAULT_CENTERS[suiteApp]);
   const [gpsCoords, setGpsCoords] = useState<{
     lat: number;
     lon: number;
     accuracy: number;
   } | null>(null);
+  const [outsideNycBanner, setOutsideNycBanner] = useState(false);
+
   const [kindFilter, setKindFilter] = useState<"all" | AssetKind>("all");
   const [assets, setAssets] = useState<NearbyAsset[]>([]);
   const [fromOfflineCache, setFromOfflineCache] = useState(false);
@@ -148,6 +124,28 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
+
+  // First-visit inline 3-step game-loop banner (non-blocking)
+  useEffect(() => {
+    try {
+      const dismissed = window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
+      if (!dismissed) {
+        setShowOnboardingInline(true);
+      }
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+  }, []);
+
+  const dismissOnboarding = useCallback(() => {
+    setShowOnboardingInline(false);
+    setShowOnboardingModal(false);
+    try {
+      window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "1");
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const refreshLocalStores = useCallback(async () => {
     const [bc, ob] = await Promise.all([
@@ -185,19 +183,27 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
     setAspCalendarFromCache(fromCache);
   }, [isAsp]);
 
+  // Initial mount: auth, offline stores, live GPS auto-centering inside NYC, and ASP calendar
   useEffect(() => {
     setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
     refreshUser();
     refreshLocalStores();
-    acquireLiveGps().then((fix) => {
-      if (fix) setGpsCoords(fix);
-    });
-    loadAssets(center.lat, center.lon);
     loadAspCalendar();
+
+    acquireLiveGps().then((fix) => {
+      if (!fix) return;
+      setGpsCoords(fix);
+      if (isInsideNyc(fix.lat, fix.lon)) {
+        setOutsideNycBanner(false);
+        setCenter({ lat: fix.lat, lon: fix.lon });
+      } else {
+        setOutsideNycBanner(true);
+      }
+    });
 
     const timer = window.setInterval(() => setNowTickMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [loadAspCalendar, refreshLocalStores, refreshUser]);
 
   useEffect(() => {
     loadAssets(center.lat, center.lon);
@@ -217,9 +223,8 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
         setFlushing(false);
       }
     };
-    const handleOffline = () => {
-      setIsOnline(false);
-    };
+    const handleOffline = () => setIsOnline(false);
+
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
     return () => {
@@ -241,10 +246,17 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
 
   async function handleLocateMe() {
     const fix = await acquireLiveGps();
-    if (fix) {
-      setGpsErrorBanner(null);
-      setGpsCoords(fix);
+    if (!fix) {
+      setGpsErrorBanner(tBread("gpsRequiredForLock"));
+      return;
+    }
+    setGpsErrorBanner(null);
+    setGpsCoords(fix);
+    if (isInsideNyc(fix.lat, fix.lon)) {
+      setOutsideNycBanner(false);
       setCenter({ lat: fix.lat, lon: fix.lon });
+    } else {
+      setOutsideNycBanner(true);
     }
   }
 
@@ -254,9 +266,7 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
     setAuthError(null);
     try {
       const res = await requestMagicLink(emailInput, locale);
-      if (res.dev_token) {
-        setTokenInput(res.dev_token);
-      }
+      if (res.dev_token) setTokenInput(res.dev_token);
     } catch {
       setAuthError(tAuth("errorAuth"));
     } finally {
@@ -437,227 +447,66 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
     }
   }
 
-  function formatOutboxError(code?: string | null): string | null {
-    if (!code) return null;
-    const valid: OutboxErrorCode[] = ["errPresign", "errUpload", "errSubmit", "errNetwork"];
-    if (valid.includes(code as OutboxErrorCode)) {
-      return tOutbox(code as OutboxErrorCode);
-    }
-    return tOutbox("errSubmit");
-  }
-
   const filteredAssets = useMemo(() => {
     if (kindFilter === "all") return assets;
     return assets.filter((a) => a.kind === kindFilter);
   }, [assets, kindFilter]);
 
-  const nextSuspension = useMemo(() => {
-    return aspDays.find((d, idx) => idx > 0 && d.status === "SUSPENDED") || null;
-  }, [aspDays]);
+  const liveNycGps = useMemo(() => {
+    if (!gpsCoords) return null;
+    return isInsideNyc(gpsCoords.lat, gpsCoords.lon) ? gpsCoords : null;
+  }, [gpsCoords]);
 
   const breadcrumbRemainingSec = breadcrumb
     ? Math.max(0, 600 - Math.floor((nowTickMs - breadcrumb.locked_at_ms) / 1000))
     : 0;
 
+  const mobileSheetHeightClass =
+    mobileSheet === "peek"
+      ? "max-h-[160px]"
+      : mobileSheet === "full"
+        ? "max-h-[76vh]"
+        : "max-h-[46vh]";
+
   return (
-    <div className="sl-shell">
-      <header className="sl-topbar sl-no-print">
-        <div className="sl-topbar-rule" />
-        <div className="sl-topbar-inner">
-          <div className="sl-brand-block">
-            <h1 className="sl-brand-title">{tHeader("brand")}</h1>
-            <span className="sl-brand-sub">
-              {isAsp ? tHeader("subtitleAsp") : tHeader("subtitle")}
-            </span>
-          </div>
+    <div className="min-h-screen lg:h-screen flex flex-col bg-sl-bg text-sl-ink">
+      <HeaderBar
+        suiteApp={suiteApp}
+        theme={theme}
+        isOnline={isOnline}
+        user={user}
+        aspToday={aspToday}
+        aspDays={aspDays}
+        aspCalendarFromCache={aspCalendarFromCache}
+        onSwitchLocale={switchLocale}
+        onToggleTheme={() => setTheme(theme === "light" ? "dark" : "light")}
+        onOpenAuth={() => setShowAuthDrawer(!showAuthDrawer)}
+        onSignOut={async () => {
+          await logoutSession();
+          setUser(null);
+          await refreshLocalStores();
+        }}
+        onOpenOnboarding={() => setShowOnboardingModal(true)}
+      />
 
-          <div
-            className="sl-segmented sl-suite-switcher"
-            role="navigation"
-            aria-label={tHeader("suiteAria")}
-          >
-            <Link
-              href={`/${locale}`}
-              className={`sl-seg-btn ${!isAsp ? "sl-seg-active" : ""}`}
-              data-testid="suite-transit-link"
-            >
-              {tHeader("suiteTransit")}
-            </Link>
-            <Link
-              href={`/${locale}/asp`}
-              className={`sl-seg-btn ${isAsp ? "sl-seg-active" : ""}`}
-              data-testid="suite-asp-link"
-            >
-              {tHeader("suiteAsp")}
-            </Link>
-          </div>
-
-          <div className="sl-header-controls">
-            <span
-              className={`sl-net-pill ${isOnline ? "sl-net-online" : "sl-net-offline"}`}
-              data-testid="network-status-pill"
-            >
-              {isOnline ? tHeader("online") : tHeader("offline")}
-            </span>
-
-            <div
-              className="sl-segmented"
-              role="group"
-              aria-label={tHeader("languageAria")}
-            >
-              <button
-                type="button"
-                className={`sl-seg-btn ${locale === "en" ? "sl-seg-active" : ""}`}
-                onClick={() => switchLocale("en")}
-                data-testid="locale-en-btn"
-              >
-                EN
-              </button>
-              <button
-                type="button"
-                className={`sl-seg-btn ${locale === "es" ? "sl-seg-active" : ""}`}
-                onClick={() => switchLocale("es")}
-                data-testid="locale-es-btn"
-              >
-                ES
-              </button>
-            </div>
-
-            <button
-              type="button"
-              className="sl-btn sl-btn-compact"
-              onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-              data-testid="theme-toggle-btn"
-            >
-              {theme === "light" ? tHeader("themeDark") : tHeader("themeLight")}
-            </button>
-
-            <a
-              href={`${API_BASE}/export/verified.geojson?module=${suiteApp}`}
-              target="_blank"
-              rel="noreferrer"
-              className="sl-btn sl-btn-compact"
-              data-testid="geojson-export-link"
-            >
-              {tHeader("geojsonLink")}
-            </a>
-
-            {user ? (
-              <div className="sl-user-strip" data-testid="user-profile-strip">
-                <span className="sl-handle">{user.handle}</span>
-                <span className="sl-meta-tag">
-                  {tHeader("tierLabel", { tier: user.trust_tier })}
-                </span>
-                <span className="sl-points" data-testid="user-points-badge">
-                  {tHeader("points", { pts: user.points_balance })}
-                </span>
-                {user.points_pending > 0 && (
-                  <span className="sl-escrow">
-                    {tHeader("pendingPoints", { pts: user.points_pending })}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className="sl-btn sl-btn-compact"
-                  onClick={async () => {
-                    await logoutSession();
-                    setUser(null);
-                    await refreshLocalStores();
-                  }}
-                >
-                  {tHeader("signOut")}
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="sl-btn sl-btn-primary sl-btn-compact"
-                onClick={() => setShowAuthDrawer(!showAuthDrawer)}
-                data-testid="open-signin-btn"
-              >
-                {tHeader("signIn")}
-              </button>
-            )}
-          </div>
-        </div>
-
-        <nav className="sl-nav-tabs">
+      {gpsErrorBanner && (
+        <div className="px-4 py-2 border-b text-xs font-semibold flex items-center justify-between gap-2 sl-badge-red sl-no-print">
+          <span>{gpsErrorBanner}</span>
           <button
             type="button"
-            className={`sl-tab ${activeTab === "map" ? "sl-tab-active" : ""}`}
-            onClick={() => setActiveTab("map")}
-            data-testid="tab-map-btn"
+            onClick={() => setGpsErrorBanner(null)}
+            className="p-0.5 rounded hover:opacity-75"
           >
-            {tHeader("navMap")}
+            <X className="w-3.5 h-3.5" />
           </button>
-          <button
-            type="button"
-            className={`sl-tab ${activeTab === "review" ? "sl-tab-active" : ""}`}
-            onClick={() => setActiveTab("review")}
-            data-testid="tab-review-btn"
-          >
-            {tHeader("navReview")}
-          </button>
-          <button
-            type="button"
-            className={`sl-tab ${activeTab === "outbox" ? "sl-tab-active" : ""}`}
-            onClick={() => setActiveTab("outbox")}
-            data-testid="tab-outbox-btn"
-          >
-            {tHeader("navOutbox")} ({outboxItems.length})
-          </button>
-        </nav>
-      </header>
-
-      {isAsp && aspToday && (
-        <div
-          className={`sl-asp-banner sl-no-print ${
-            aspToday.status === "IN_EFFECT" ? "sl-asp-in-effect" : "sl-asp-suspended"
-          }`}
-          data-testid="asp-status-banner"
-        >
-          <div className="sl-asp-banner-main">
-            <strong>
-              {aspToday.status === "IN_EFFECT"
-                ? tAsp("bannerInEffect")
-                : aspToday.status === "SUSPENDED"
-                  ? tAsp("bannerSuspended")
-                  : tAsp("bannerNotInEffect")}
-            </strong>
-            <span> · {aspToday.date}</span>
-            {(locale === "es" ? aspToday.reason_es : aspToday.reason_en) && (
-              <span>
-                {" "}
-                — {locale === "es" ? aspToday.reason_es : aspToday.reason_en}
-              </span>
-            )}
-          </div>
-          <div className="sl-asp-banner-meta">
-            <span className="sl-meta-tag">
-              {aspToday.meters_in_effect ? tAsp("metersActive") : tAsp("metersSuspended")}
-            </span>
-            {nextSuspension && (
-              <span className="sl-subline-inline">
-                {tAsp("nextSuspension", {
-                  date: nextSuspension.date,
-                  reason:
-                    (locale === "es"
-                      ? nextSuspension.reason_es
-                      : nextSuspension.reason_en) || ""
-                })}
-              </span>
-            )}
-            {aspCalendarFromCache && (
-              <span className="sl-meta-tag">{tAsp("calendarOfflineNote")}</span>
-            )}
-          </div>
         </div>
       )}
 
-      {gpsErrorBanner && <div className="sl-alert-box sl-no-print">{gpsErrorBanner}</div>}
-
       {!isAsp && breadcrumb && (
-        <div className="sl-breadcrumb-bar sl-no-print" data-testid="active-breadcrumb-bar">
+        <div
+          className="px-4 py-2 border-b border-sl-amber flex flex-wrap items-center justify-between gap-2 text-xs font-semibold sl-badge-amber sl-no-print"
+          data-testid="active-breadcrumb-bar"
+        >
           <div>
             <strong>{tBread("bannerTitle")}</strong> ·{" "}
             {tBread("complexLabel", {
@@ -665,16 +514,16 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
               name: breadcrumb.stop_name
             })}
           </div>
-          <div className="sl-breadcrumb-right">
-            <span className="sl-countdown">
+          <div className="flex items-center gap-2">
+            <span className="font-mono font-bold">
               {breadcrumbRemainingSec > 0
                 ? tBread("remainingLabel", { sec: breadcrumbRemainingSec })
                 : tBread("expiredLabel")}
             </span>
             <button
               type="button"
-              className="sl-btn sl-btn-compact"
               onClick={handleClearBreadcrumb}
+              className="h-7 px-2.5 rounded-lg border border-sl-border bg-sl-surface text-sl-ink text-xs font-semibold"
             >
               {tBread("clearBtn")}
             </button>
@@ -683,575 +532,191 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
       )}
 
       {showAuthDrawer && !user && (
-        <section className="sl-auth-drawer sl-no-print" data-testid="auth-drawer">
-          <div className="sl-auth-grid">
-            <div>
-              <h2>{tAuth("title")}</h2>
-              <p className="sl-muted">{tAuth("notice")}</p>
-              {authError && <div className="sl-alert-box">{authError}</div>}
-
-              <form onSubmit={handleSendMagicLink} className="sl-inline-form">
-                <input
-                  type="email"
-                  required
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder={tAuth("emailPlaceholder")}
-                  aria-label={tAuth("emailLabel")}
-                  className="sl-input"
-                  data-testid="magic-email-input"
-                />
-                <button
-                  type="submit"
-                  className="sl-btn sl-btn-primary"
-                  disabled={authBusy}
-                  data-testid="magic-send-btn"
-                >
-                  {authBusy ? tAuth("sending") : tAuth("sendLink")}
-                </button>
-              </form>
-
-              <form onSubmit={handleVerifyToken} className="sl-inline-form">
-                <input
-                  type="text"
-                  required
-                  value={tokenInput}
-                  onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder={tAuth("tokenPlaceholder")}
-                  aria-label={tAuth("tokenLabel")}
-                  className="sl-input"
-                  data-testid="magic-token-input"
-                />
-                <button
-                  type="submit"
-                  className="sl-btn sl-btn-confirm"
-                  disabled={authBusy || !tokenInput}
-                  data-testid="magic-verify-btn"
-                >
-                  {tAuth("verifyToken")}
-                </button>
-              </form>
-            </div>
-
-            <div className="sl-passkey-col">
-              <button
-                type="button"
-                className="sl-btn"
-                disabled={authBusy}
-                onClick={handlePasskeyRegister}
-              >
-                {tAuth("passkeyRegister")}
-              </button>
-              <div className="sl-inline-form">
-                <input
-                  type="text"
-                  value={passkeyHandle}
-                  onChange={(e) => setPasskeyHandle(e.target.value)}
-                  placeholder={tAuth("handleHintPlaceholder")}
-                  className="sl-input"
-                />
-                <button
-                  type="button"
-                  className="sl-btn"
-                  disabled={authBusy || !passkeyHandle.trim()}
-                  onClick={handlePasskeyLogin}
-                >
-                  {tAuth("passkeyLogin")}
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
+        <AuthDrawer
+          emailInput={emailInput}
+          tokenInput={tokenInput}
+          passkeyHandle={passkeyHandle}
+          authBusy={authBusy}
+          authError={authError}
+          onEmailChange={setEmailInput}
+          onTokenChange={setTokenInput}
+          onPasskeyHandleChange={setPasskeyHandle}
+          onSendMagicLink={handleSendMagicLink}
+          onVerifyToken={handleVerifyToken}
+          onPasskeyRegister={handlePasskeyRegister}
+          onPasskeyLogin={handlePasskeyLogin}
+          onClose={() => setShowAuthDrawer(false)}
+        />
       )}
 
-      <main className="sl-main sl-no-print">
-        {activeTab === "map" && (
-          <div className="sl-workspace-grid">
-            <div className="sl-map-col">
-              <div className="sl-toolbar">
-                {!isAsp ? (
-                  <div className="sl-btn-group">
-                    <button
-                      type="button"
-                      className={`sl-btn sl-btn-compact ${kindFilter === "all" ? "sl-btn-active" : ""}`}
-                      onClick={() => setKindFilter("all")}
-                    >
-                      {tMap("filterAll")}
-                    </button>
-                    <button
-                      type="button"
-                      className={`sl-btn sl-btn-compact ${
-                        kindFilter === "subway_platform_barrier" ? "sl-btn-active" : ""
-                      }`}
-                      onClick={() => setKindFilter("subway_platform_barrier")}
-                    >
-                      {tMap("filterBarriers")}
-                    </button>
-                    <button
-                      type="button"
-                      className={`sl-btn sl-btn-compact ${
-                        kindFilter === "elevator_escalator" ? "sl-btn-active" : ""
-                      }`}
-                      onClick={() => setKindFilter("elevator_escalator")}
-                    >
-                      {tMap("filterElevators")}
-                    </button>
-                    <button
-                      type="button"
-                      className={`sl-btn sl-btn-compact ${
-                        kindFilter === "subway_entrance" ? "sl-btn-active" : ""
-                      }`}
-                      onClick={() => setKindFilter("subway_entrance")}
-                    >
-                      {tMap("filterEntrances")}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="sl-btn-group">
-                    <button
-                      type="button"
-                      className={`sl-btn sl-btn-compact ${kindFilter === "all" ? "sl-btn-active" : ""}`}
-                      onClick={() => setKindFilter("all")}
-                    >
-                      {tMap("filterAspAll")}
-                    </button>
-                    <button
-                      type="button"
-                      className={`sl-btn sl-btn-compact ${
-                        kindFilter === "asp_sign_pole" ? "sl-btn-active" : ""
-                      }`}
-                      onClick={() => setKindFilter("asp_sign_pole")}
-                      data-testid="filter-asp-signs"
-                    >
-                      {tMap("filterAspSigns")}
-                    </button>
-                    <button
-                      type="button"
-                      className={`sl-btn sl-btn-compact ${
-                        kindFilter === "asp_blockface" ? "sl-btn-active" : ""
-                      }`}
-                      onClick={() => setKindFilter("asp_blockface")}
-                      data-testid="filter-asp-blockfaces"
-                    >
-                      {tMap("filterAspBlockfaces")}
-                    </button>
-                  </div>
+      {/* Map-First Full-Bleed Workspace: Desktop 1.35fr / 1fr Split, Mobile Map + Peekable Sheet */}
+      <main className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[1.35fr_1fr] overflow-hidden sl-no-print">
+        <MapCanvas
+          suiteApp={suiteApp}
+          theme={theme}
+          center={center}
+          userGps={liveNycGps}
+          outsideNycBanner={outsideNycBanner}
+          assets={filteredAssets}
+          kindFilter={kindFilter}
+          selectedAssetId={selectedAsset?.asset_id ?? null}
+          fromOfflineCache={fromOfflineCache}
+          onKindFilterChange={setKindFilter}
+          onSelectAsset={(a) => {
+            setSelectedAsset(a);
+            setActiveTab("map");
+            if (mobileSheet === "peek") setMobileSheet("half");
+          }}
+          onJumpToLocation={(coords) => {
+            setOutsideNycBanner(false);
+            setCenter(coords);
+          }}
+          onLocateMe={handleLocateMe}
+          onDismissOutsideNyc={() => setOutsideNycBanner(false)}
+        />
+
+        {/* Contextual Side Rail (Desktop) / Peekable Sheet (Mobile) */}
+        <aside
+          className={`flex flex-col border-t lg:border-t-0 lg:border-l border-sl-border bg-sl-surface min-h-0 transition-all lg:max-h-none ${mobileSheetHeightClass}`}
+        >
+          {/* Mobile Peek / Half / Full Controls */}
+          <div className="flex lg:hidden items-center justify-between px-3 py-1.5 border-b border-sl-border shrink-0">
+            <div className="w-8 h-1 rounded-full bg-sl-ink opacity-25" />
+            <div className="flex items-center gap-1">
+              {(["peek", "half", "full"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setMobileSheet(mode)}
+                  className={`h-6 px-2 rounded text-xs font-semibold ${
+                    mobileSheet === mode ? "bg-sl-ink text-sl-bg" : "text-sl-muted"
+                  }`}
+                >
+                  {mode === "peek"
+                    ? tMap("sheetPeek")
+                    : mode === "half"
+                      ? tMap("sheetHalf")
+                      : tMap("sheetFull")}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Compact 3-Tab Rail Switcher */}
+          <nav className="grid grid-cols-3 gap-1 p-1.5 border-b border-sl-border bg-sl-surface-alt shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab("map")}
+              className={`h-8 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition ${
+                activeTab === "map"
+                  ? "bg-sl-surface text-sl-ink border border-sl-border shadow-sm"
+                  : "text-sl-muted hover:text-sl-ink"
+              }`}
+              data-testid="tab-map-btn"
+            >
+              <MapPin className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{tHeader("navMap")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("review")}
+              className={`h-8 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition ${
+                activeTab === "review"
+                  ? "bg-sl-surface text-sl-ink border border-sl-border shadow-sm"
+                  : "text-sl-muted hover:text-sl-ink"
+              }`}
+              data-testid="tab-review-btn"
+            >
+              <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{tHeader("navReview")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("outbox")}
+              className={`h-8 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition ${
+                activeTab === "outbox"
+                  ? "bg-sl-surface text-sl-ink border border-sl-border shadow-sm"
+                  : "text-sl-muted hover:text-sl-ink"
+              }`}
+              data-testid="tab-outbox-btn"
+            >
+              <Inbox className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {tHeader("navOutbox")} ({outboxItems.length})
+              </span>
+            </button>
+          </nav>
+
+          {/* Rail Content */}
+          <div className="flex-1 overflow-y-auto sl-scroll-thin p-3 space-y-2.5">
+            {activeTab === "map" && (
+              <>
+                {showOnboardingInline && (
+                  <OnboardingInlineBanner
+                    onExpand={() => setShowOnboardingModal(true)}
+                    onDismiss={dismissOnboarding}
+                  />
                 )}
 
-                <div className="sl-btn-group">
-                  <button
-                    type="button"
-                    className="sl-btn sl-btn-compact"
-                    onClick={handleLocateMe}
-                    data-testid="locate-me-btn"
-                  >
-                    {tMap("locateMe")}
-                  </button>
-                  {!isAsp ? (
-                    <>
-                      <button
-                        type="button"
-                        className="sl-btn sl-btn-compact"
-                        onClick={() => setCenter(NYC_PRESETS.astoria)}
-                        data-testid="preset-astoria-btn"
-                      >
-                        {tMap("presetAstoria")}
-                      </button>
-                      <button
-                        type="button"
-                        className="sl-btn sl-btn-compact"
-                        onClick={() => setCenter(NYC_PRESETS.barclays)}
-                        data-testid="preset-barclays-btn"
-                      >
-                        {tMap("presetBarclays")}
-                      </button>
-                      <button
-                        type="button"
-                        className="sl-btn sl-btn-compact"
-                        onClick={() => setCenter(NYC_PRESETS.unionsq)}
-                        data-testid="preset-unionsq-btn"
-                      >
-                        {tMap("presetUnionSq")}
-                      </button>
-                    </>
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="text-xs font-bold uppercase tracking-wider text-sl-muted">
+                    {isAsp ? tMap("nearbyAspHeading") : tMap("nearbyTransitHeading")} (
+                    {filteredAssets.length})
+                  </span>
+                </div>
+
+                <div className="space-y-2" data-testid="asset-list">
+                  {filteredAssets.length === 0 ? (
+                    <div className="rounded-xl border border-sl-border bg-sl-bg p-5 text-center text-xs text-sl-muted">
+                      {tMap("emptyNearby")}
+                    </div>
                   ) : (
-                    <>
-                      <button
-                        type="button"
-                        className="sl-btn sl-btn-compact"
-                        onClick={() => setCenter(NYC_PRESETS.clinton)}
-                        data-testid="preset-clinton-btn"
-                      >
-                        {tMap("presetClinton")}
-                      </button>
-                      <button
-                        type="button"
-                        className="sl-btn sl-btn-compact"
-                        onClick={() => setCenter(NYC_PRESETS.sterling)}
-                        data-testid="preset-sterling-btn"
-                      >
-                        {tMap("presetSterling")}
-                      </button>
-                      <button
-                        type="button"
-                        className="sl-btn sl-btn-compact"
-                        onClick={() => setCenter(NYC_PRESETS.eighthAve)}
-                        data-testid="preset-eighth-btn"
-                      >
-                        {tMap("presetEighthAve")}
-                      </button>
-                      <button
-                        type="button"
-                        className="sl-btn sl-btn-compact"
-                        onClick={() => setCenter(NYC_PRESETS.astoriaCurb)}
-                        data-testid="preset-astoria-curb-btn"
-                      >
-                        {tMap("presetAstoriaCurb")}
-                      </button>
-                    </>
+                    filteredAssets.map((asset) => (
+                      <AssetCard
+                        key={asset.asset_id}
+                        asset={asset}
+                        selected={selectedAsset?.asset_id === asset.asset_id}
+                        isSignedIn={Boolean(user)}
+                        onSelect={() => setSelectedAsset(asset)}
+                        onCapture={() => setCaptureTarget(asset)}
+                        onOpenTicketShield={() => setTicketShieldAssetId(asset.asset_id)}
+                        onLockEntrance={() => handleLockEntranceBreadcrumb(asset)}
+                        onOpenSignIn={() => setShowAuthDrawer(true)}
+                      />
+                    ))
                   )}
                 </div>
-              </div>
-
-              {fromOfflineCache && (
-                <div className="sl-cache-notice" data-testid="offline-cache-banner">
-                  {tMap("cachedBanner", { count: assets.length })}
-                </div>
-              )}
-
-              <MapCanvas
-                center={center}
-                assets={filteredAssets}
-                selectedAssetId={selectedAsset?.asset_id ?? null}
-                onSelectAsset={(a) => setSelectedAsset(a)}
-              />
-            </div>
-
-            <aside className="sl-list-col" data-testid="asset-list">
-              {filteredAssets.map((asset) => {
-                const routes = Array.isArray(asset.official_meta.routes)
-                  ? asset.official_meta.routes
-                  : [];
-                const kindLabel =
-                  asset.kind === "subway_platform_barrier"
-                    ? tMap("kindBarrier")
-                    : asset.kind === "elevator_escalator"
-                      ? tMap("kindElevator")
-                      : asset.kind === "asp_sign_pole"
-                        ? tMap("kindAspSign")
-                        : asset.kind === "asp_blockface"
-                          ? tMap("kindAspBlockface")
-                          : tMap("kindEntrance");
-                const localizedStructure = tStructures(
-                  normalizeStructureKey(asset.structure_type)
-                );
-                const dayBadge = asset.official_meta.day_badge || null;
-                const badgePalette = dayBadge ? dayBulletColor(dayBadge) : null;
-                const radar = asset.asp_live?.corridor_radar || null;
-                const activeWin = asset.asp_live?.active_window || null;
-                const schedSummary =
-                  asset.official_meta.parsed_schedule
-                    ? `${asset.official_meta.parsed_schedule.days.join("/")} ${asset.official_meta.parsed_schedule.start_time}–${asset.official_meta.parsed_schedule.end_time}`
-                    : Array.isArray(asset.official_meta.schedules) &&
-                        asset.official_meta.schedules.length > 0
-                      ? asset.official_meta.schedules
-                          .map((s) => `${s.days.join("/")} ${s.start_time}–${s.end_time}`)
-                          .join(" · ")
-                      : null;
-
-                return (
-                  <article
-                    key={asset.asset_id}
-                    className={`sl-asset-card ${
-                      selectedAsset?.asset_id === asset.asset_id ? "sl-asset-selected" : ""
-                    }`}
-                    onClick={() => setSelectedAsset(asset)}
-                    data-testid={`asset-card-${asset.external_key}`}
-                  >
-                    <div className="sl-asset-top">
-                      <div>
-                        <div className="sl-eyebrow">
-                          {asset.borough} · {kindLabel} ·{" "}
-                          {tMap("distanceMeters", { m: Math.round(asset.distance_m) })}
-                        </div>
-                        <h3 className="sl-asset-title">
-                          {asset.official_meta.stop_name || asset.external_key}
-                        </h3>
-                        <div className="sl-subline">
-                          {schedSummary || asset.external_key}
-                          {asset.official_meta.direction_label
-                            ? ` — ${asset.official_meta.direction_label}`
-                            : ""}
-                          {asset.official_meta.serving_notes
-                            ? ` — ${asset.official_meta.serving_notes}`
-                            : ""}
-                          {asset.official_meta.order_number
-                            ? ` · ${tAsp("dotOrderLabel", {
-                                order: asset.official_meta.order_number,
-                                code: asset.official_meta.sign_code || "ASP"
-                              })}`
-                            : ""}
-                        </div>
-                      </div>
-                      <div className="sl-route-row">
-                        {dayBadge && badgePalette && (
-                          <span
-                            className="sl-day-bullet"
-                            style={{
-                              backgroundColor: badgePalette.bg,
-                              color: badgePalette.fg
-                            }}
-                          >
-                            {dayBadge}
-                          </span>
-                        )}
-                        {routes.map((r) => (
-                          <MtaBullet key={r} route={r} />
-                        ))}
-                      </div>
-                    </div>
-
-                    {radar && (
-                      <div className="sl-radar-box" data-testid={`radar-box-${asset.external_key}`}>
-                        <div className="sl-radar-head">
-                          <strong>{tAsp("radarHeading")}</strong>
-                          <span className="sl-meta-tag">
-                            {radar.confidence === "verified"
-                              ? tAsp("radarConfidenceVerified")
-                              : tAsp("radarConfidenceUnconfirmed")}
-                          </span>
-                        </div>
-                        <div className="sl-radar-body">
-                          {radar.broom_passed_here
-                            ? tAsp("radarPassedHere", {
-                                mins: radar.minutes_ago,
-                                end: activeWin?.end_time || "—"
-                              })
-                            : tAsp("radarUpstream", {
-                                blocks: radar.blocks_upstream,
-                                street: radar.source_street,
-                                mins: radar.minutes_ago,
-                                eta: radar.eta_minutes
-                              })}
-                        </div>
-                        <div className="sl-radar-guard">{tAsp("stayWithCarGuard")}</div>
-                      </div>
-                    )}
-
-                    <div className="sl-tag-row">
-                      <span className="sl-meta-tag">
-                        {tMap("structureLabel", { structure: localizedStructure })}
-                      </span>
-                      <span
-                        className={`sl-meta-tag ${
-                          asset.is_stale ? "sl-tag-stale" : "sl-tag-verified"
-                        }`}
-                      >
-                        {asset.is_stale ? tMap("staleTag") : tMap("verifiedTag")}
-                      </span>
-
-                      {asset.live_outage && (
-                        <span
-                          className={`sl-meta-tag ${
-                            asset.live_outage.is_out ? "sl-tag-outage" : "sl-tag-verified"
-                          }`}
-                        >
-                          {asset.live_outage.is_out
-                            ? tMap("mtaOutTag")
-                            : tMap("mtaOkTag")}
-                        </span>
-                      )}
-
-                      {asset.mta_discrepancy && (
-                        <span className="sl-meta-tag sl-tag-outage">
-                          {tMap("mtaDiscrepancyTag")}
-                        </span>
-                      )}
-
-                      {asset.asp_live && (
-                        <>
-                          <span
-                            className={`sl-meta-tag ${
-                              asset.asp_live.phase === "broom_passed_hold" ||
-                              asset.asp_live.phase === "window_active" ||
-                              asset.asp_live.phase === "post_window_audit"
-                                ? "sl-tag-amber"
-                                : ""
-                            }`}
-                          >
-                            {asset.asp_live.phase === "suspended"
-                              ? tAsp("phaseSuspended")
-                              : asset.asp_live.phase === "window_active"
-                                ? tAsp("phaseWindowActive")
-                                : asset.asp_live.phase === "broom_passed_hold"
-                                  ? tAsp("phaseBroomHold", {
-                                      end: activeWin?.end_time || "—"
-                                    })
-                                  : asset.asp_live.phase === "post_window_audit"
-                                    ? tAsp("phasePostAudit")
-                                    : tAsp("phaseDormant")}
-                          </span>
-
-                          {asset.asp_live.sweep_nyc && (
-                            <span className="sl-meta-tag">
-                              {asset.asp_live.sweep_nyc.swept_logged
-                                ? tAsp("sweepLogged")
-                                : tAsp("sweepNone")}
-                            </span>
-                          )}
-
-                          {asset.asp_live.dsny_discrepancy && (
-                            <span className="sl-meta-tag sl-tag-outage">
-                              {tAsp("dsnyDiscrepancyTag")}
-                            </span>
-                          )}
-
-                          {asset.asp_live.dot_sign_discrepancy && (
-                            <span className="sl-meta-tag sl-tag-outage">
-                              {tAsp("dotDiscrepancyTag")}
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                    <div className="sl-asset-actions">
-                      {asset.kind === "subway_entrance" && asset.complex_id && (
-                        <button
-                          type="button"
-                          className="sl-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleLockEntranceBreadcrumb(asset);
-                          }}
-                          data-testid={`lock-entrance-${asset.external_key}`}
-                        >
-                          {tBread("startUndergroundBtn")}
-                        </button>
-                      )}
-
-                      {asset.asp_live?.ticket_shield_ready && (
-                        <button
-                          type="button"
-                          className="sl-btn sl-btn-danger"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setTicketShieldAssetId(asset.asset_id);
-                          }}
-                          data-testid={`ticket-shield-btn-${asset.external_key}`}
-                        >
-                          {tAsp("openTicketShield")}
-                        </button>
-                      )}
-
-                      {user ? (
-                        <button
-                          type="button"
-                          className="sl-btn sl-btn-primary"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setCaptureTarget(asset);
-                          }}
-                          data-testid={`capture-btn-${asset.external_key}`}
-                        >
-                          {tMap("captureBtn")}
-                        </button>
-                      ) : (
-                        <span className="sl-muted-small">{tMap("signInRequired")}</span>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </aside>
-          </div>
-        )}
-
-        {activeTab === "review" && (
-          <SwipeQueuePanel
-            isAuthenticated={Boolean(user)}
-            defaultModule={isAsp ? "asp" : "all"}
-            onVoteRecorded={() => {
-              refreshUser();
-              loadAssets(center.lat, center.lon);
-            }}
-          />
-        )}
-
-        {activeTab === "outbox" && (
-          <section className="sl-panel" data-testid="outbox-panel">
-            <div className="sl-panel-header">
-              <div>
-                <h2 className="sl-section-title">{tOutbox("title")}</h2>
-                <p className="sl-muted">
-                  {tOutbox("queuedCount", { count: outboxItems.length })}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="sl-btn sl-btn-primary"
-                disabled={flushing || !isOnline || outboxItems.length === 0}
-                onClick={handleManualFlush}
-                data-testid="flush-outbox-btn"
-              >
-                {flushing ? tOutbox("syncing") : tOutbox("syncNow")}
-              </button>
-            </div>
-
-            {outboxItems.length === 0 ? (
-              <div className="sl-empty-box" data-testid="outbox-empty">
-                {tOutbox("empty")}
-              </div>
-            ) : (
-              <div className="sl-outbox-list">
-                {outboxItems.map((item) => (
-                  <div
-                    key={item.local_id}
-                    className="sl-outbox-item"
-                    data-testid="outbox-row"
-                  >
-                    <div>
-                      <strong>{item.asset_label}</strong>
-                      <div className="sl-subline">
-                        {tOutbox("outboxItemMeta", {
-                          ts: item.captured_at,
-                          kb: Math.max(1, Math.round(item.primary_webp.size / 1024))
-                        })}
-                      </div>
-                      {item.last_error && (
-                        <div className="sl-error-inline">
-                          {formatOutboxError(item.last_error)}
-                        </div>
-                      )}
-                    </div>
-                    <div className="sl-outbox-right">
-                      <span className="sl-meta-tag">
-                        {item.sync_status === "syncing"
-                          ? tOutbox("statusSyncing")
-                          : item.sync_status === "failed"
-                            ? tOutbox("statusFailed")
-                            : tOutbox("statusPending")}
-                      </span>
-                      <button
-                        type="button"
-                        className="sl-btn sl-btn-compact"
-                        onClick={async () => {
-                          if (item.local_id) {
-                            await offlineDb.outbox.delete(item.local_id);
-                            await refreshLocalStores();
-                          }
-                        }}
-                      >
-                        {tOutbox("removeBtn")}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              </>
             )}
-          </section>
-        )}
+
+            {activeTab === "review" && (
+              <SwipeQueuePanel
+                isAuthenticated={Boolean(user)}
+                defaultModule={isAsp ? "asp" : "all"}
+                onVoteRecorded={() => {
+                  refreshUser();
+                  loadAssets(center.lat, center.lon);
+                }}
+              />
+            )}
+
+            {activeTab === "outbox" && (
+              <OutboxPanel
+                items={outboxItems}
+                isOnline={isOnline}
+                flushing={flushing}
+                onManualFlush={handleManualFlush}
+                onDiscard={async (localId) => {
+                  await offlineDb.outbox.delete(localId);
+                  await refreshLocalStores();
+                }}
+              />
+            )}
+          </div>
+        </aside>
       </main>
+
+      {showOnboardingModal && <OnboardingModal onClose={dismissOnboarding} />}
 
       {captureTarget && (
         <CameraCaptureModal
