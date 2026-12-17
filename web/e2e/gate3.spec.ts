@@ -136,8 +136,8 @@ test.describe("Gate 3 — Streetlight.nyc Bilingual Offline-First PWA E2E", () =
           return img.naturalWidth > 0 && img.naturalWidth < 400;
         });
 
-        // Wait >= 700ms AFTER image load completes so server & client <600ms bot fast-tap guards pass
-        await revPage.waitForTimeout(700);
+        // Wait >= 850ms AFTER image load completes so server & client <600ms bot fast-tap guards pass
+        await revPage.waitForTimeout(850);
         if (isLowResBadPhoto) {
           await revPage.getByTestId("verdict-bad-photo-btn").click();
         } else {
@@ -176,5 +176,136 @@ test.describe("Gate 3 — Streetlight.nyc Bilingual Offline-First PWA E2E", () =
     expect(photoRes.headers()["content-type"]).toBe("image/webp");
 
     await fieldContext.close();
+  });
+
+  test("3. App 02 Curb & ASP: Suite Switcher, Offline DOT Calendar Banner, 2-Shot Ticket Shield Quorum & Printable DOF Dossier", async ({
+    browser
+  }) => {
+    const runNonce = Date.now();
+
+    // Context 1: Driver on Clinton St (Brooklyn Heights — matches S-406941 pole)
+    const driverCtx = await browser.newContext({
+      permissions: ["camera", "geolocation"],
+      geolocation: { latitude: 40.691054, longitude: -73.99391, accuracy: 6 }
+    });
+    const page = await driverCtx.newPage();
+
+    // Navigate from Transit -> Curb & ASP via the Vignelli Suite Switcher
+    await page.goto("/en");
+    await page.getByTestId("suite-asp-link").click();
+    await page.waitForURL("**/en/asp");
+
+    // Verify bilingual toggle works on /asp route too
+    await expect(page.getByTestId("asp-status-banner")).toBeVisible();
+    await page.getByTestId("locale-es-btn").click();
+    await page.waitForURL("**/es/asp");
+    await expect(page.getByTestId("tab-map-btn")).toHaveText("Mapa de Campo");
+    await page.getByTestId("locale-en-btn").click();
+    await page.waitForURL("**/en/asp");
+
+    // Sign in pseudonymously and locate S-406941 sign pole on Clinton St
+    await signInViaUi(page, `asp-driver-${runNonce}@nyc.example`);
+    const signCard = page.locator('[data-testid^="asset-card-sign:S-406941:"]').first();
+    await expect(signCard).toBeVisible();
+    await expect(page.getByTestId("asset-card-blockface:41021:E")).toBeVisible();
+
+    // Go OFFLINE -> verify cached ASP banner & 2-shot Ticket Shield capture queue in IndexedDB
+    await driverCtx.setOffline(true);
+    await expect(page.getByTestId("network-status-pill")).toContainText("OFFLINE");
+    await expect(page.getByTestId("asp-status-banner")).toBeVisible();
+
+    await signCard.locator('[data-testid^="capture-btn-sign:S-406941:"]').click();
+    await expect(page.getByTestId("camera-modal")).toBeVisible();
+
+    // Ticket Shield requires BOTH Shot 1 (tight sign) & Shot 2 (wide pole + corner context)
+    await expect(page.getByTestId("shutter-primary-btn")).toBeEnabled();
+    await page.getByTestId("shutter-primary-btn").click();
+    await expect(page.getByTestId("primary-webp-ready")).toBeVisible();
+    await expect(page.getByTestId("submit-capture-btn")).toBeDisabled();
+
+    // Pause briefly so Chromium's synthetic fake-camera pattern rotates to a distinct Shot 2 frame (passes dHash anti-copy guard)
+    await page.waitForTimeout(1400);
+    await page.getByTestId("shutter-anchor-btn").click();
+    await expect(page.getByTestId("anchor-webp-ready")).toBeVisible();
+    await page.getByTestId("asp-sign-claim-missing_sign").click();
+    await page.getByTestId("asp-sign-note-input").fill("Broom sign sheared off Clinton St pole");
+
+    await expect(page.getByTestId("submit-capture-btn")).toBeEnabled();
+    await page.getByTestId("submit-capture-btn").click();
+    await expect(page.getByTestId("camera-modal")).toBeHidden();
+    await expect(page.getByTestId("tab-outbox-btn")).toContainText("(1)");
+
+    // Reconnect -> outbox auto-flushes both shots through YuNet face + YOLOv9 plate scrubber
+    await driverCtx.setOffline(false);
+    await expect(page.getByTestId("network-status-pill")).toContainText("ONLINE");
+    await expect(page.getByTestId("tab-outbox-btn")).toContainText("(0)", { timeout: 15_000 });
+
+    // Complete 4 Tier-1 peer reviews in Verify Queue filtered to 02 · Curb & ASP
+    for (let i = 0; i < 4; i++) {
+      const revCtx = await browser.newContext();
+      const revPage = await revCtx.newPage();
+      await revPage.goto("/en/asp");
+      await signInViaUi(revPage, `asp-rev-${runNonce}-${i}@nyc.example`);
+      await revPage.getByTestId("tab-review-btn").click();
+      await revPage.getByTestId("review-filter-asp").click();
+
+      for (let step = 0; step < 8; step++) {
+        const cardLoc = revPage.getByTestId("review-card");
+        const emptyLoc = revPage.getByTestId("review-empty");
+        await expect(cardLoc.or(emptyLoc)).toBeVisible();
+        if (await emptyLoc.isVisible()) break;
+
+        const cardText = (await cardLoc.textContent()) || "";
+        const imgLoc = revPage.getByTestId("review-primary-img");
+        await expect(imgLoc).toBeVisible();
+        const isLowResBadPhoto = await imgLoc.evaluate(async (img: HTMLImageElement) => {
+          if (!img.complete || img.naturalWidth === 0) {
+            await new Promise((resolve) => {
+              img.addEventListener("load", () => resolve(true), { once: true });
+              img.addEventListener("error", () => resolve(false), { once: true });
+            });
+          }
+          return img.naturalWidth > 0 && img.naturalWidth < 400;
+        });
+
+        await revPage.waitForTimeout(850);
+        if (isLowResBadPhoto) {
+          await revPage.getByTestId("verdict-bad-photo-btn").click();
+        } else {
+          await revPage.getByTestId("verdict-confirm-btn").click();
+        }
+        await expect(revPage.getByTestId("vote-result-banner")).toBeVisible();
+        if (cardText.includes("S-406941") && !isLowResBadPhoto) {
+          break;
+        }
+      }
+      await revCtx.close();
+    }
+
+    // Reload /en/asp -> Ticket Shield Dossier button is now unlocked on S-406941!
+    await page.reload();
+    const shieldBtn = page.locator('[data-testid^="ticket-shield-btn-sign:S-406941:"]').first();
+    await expect(shieldBtn).toBeVisible({ timeout: 10_000 });
+    await shieldBtn.click();
+
+    await expect(page.getByTestId("ticket-shield-modal")).toBeVisible();
+    await expect(page.getByTestId("ticket-shield-content")).toBeVisible();
+    await expect(page.getByTestId("dossier-sha256")).toContainText(/[a-f0-9]{64}/);
+    await expect(page.getByTestId("dossier-primary-img")).toBeVisible();
+    await expect(page.getByTestId("dossier-anchor-img")).toBeVisible();
+
+    // Confirm verified ASP sign discrepancy appears on CC BY 4.0 GeoJSON feed
+    const geoRes = await page.request.get(`${API_BASE}/export/verified.geojson?module=asp`);
+    expect(geoRes.status()).toBe(200);
+    const geo = await geoRes.json();
+    const poleFeat = geo.features.find(
+      (f: { properties: { dot_order_number?: string } }) =>
+        f.properties.dot_order_number === "S-406941"
+    );
+    expect(poleFeat).toBeTruthy();
+    expect(poleFeat.properties.dot_sign_discrepancy).toBe(true);
+    expect(poleFeat.properties.verified_anchor_photo_url).toContain("?shot=anchor");
+
+    await driverCtx.close();
   });
 });

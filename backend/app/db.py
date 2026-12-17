@@ -50,11 +50,12 @@ def run_migrations(database_url: str | None = None) -> list[str]:
     applied: list[str] = []
     sql_files = sorted(migrations_dir.glob("*.sql"))
     with psycopg.connect(dsn) as conn:
-        with conn.cursor() as cur:
-            for sql_file in sql_files:
-                sql = sql_file.read_text(encoding="utf-8")
+        for sql_file in sql_files:
+            sql = sql_file.read_text(encoding="utf-8")
+            with conn.cursor() as cur:
                 cur.execute(sql)
-                applied.append(sql_file.name)
-        conn.commit()
+            # Commit each migration file individually so later migrations may reference newly added enum values
+            conn.commit()
+            applied.append(sql_file.name)
     logger.info("Applied SQL migrations: %s", applied)
     return applied

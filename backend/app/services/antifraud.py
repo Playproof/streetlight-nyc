@@ -15,8 +15,11 @@ import psycopg
 
 from app.config import get_settings
 from app.models.schemas import SubmissionCreateRequest
+from app.services.asp_calendar import NYC_TZ, evaluate_asp_time_fence
+from app.services.pii_scrubber import hamming_distance_64
 
-SURFACE_STRUCTURES = {"Elevated", "At Grade", "Open Cut", "Viaduct", "Embankment"}
+SURFACE_STRUCTURES = {"Elevated", "At Grade", "Open Cut", "Viaduct", "Embankment", "Curb"}
+ASP_KINDS = {"asp_sign_pole", "asp_blockface"}
 
 
 @dataclass
@@ -91,8 +94,11 @@ def evaluate_submission(
     asset: dict[str, Any],
     req: SubmissionCreateRequest,
     phash_64: int,
+    anchor_phash_64: int | None = None,
     faces_blurred: int = 0,
     anchor_faces_blurred: int = 0,
+    plates_blurred: int = 0,
+    anchor_plates_blurred: int = 0,
     now: datetime | None = None,
 ) -> AntifraudVerdict:
     settings = get_settings()
@@ -106,11 +112,13 @@ def evaluate_submission(
     signals: dict[str, Any] = {
         "faces_blurred_primary": faces_blurred,
         "faces_blurred_anchor": anchor_faces_blurred,
+        "plates_blurred_primary": plates_blurred,
+        "plates_blurred_anchor": anchor_plates_blurred,
         "reasons": [],
     }
     trust_score = 0.700
 
-    # 1. Timestamp sanity (allow offline queue delay up to 24h, forbid future clock spoofing > 60s)
+    # 1. Timestamp sanity (forbid future clock spoofing > 60s; strict lag bounds for outdoor ASP captures)
     age_from_upload_sec = (eval_now - captured_at).total_seconds()
     if age_from_upload_sec < -60.0:
         signals["reasons"].append("future_capture_timestamp")
@@ -119,17 +127,46 @@ def evaluate_submission(
         signals["reasons"].append("capture_older_than_24h")
         return AntifraudVerdict(False, "auto_rejected", 0.0, signals)
 
-    # 2. 64-bit Perceptual dHash Deduplication (same-asset global + cross-asset per-user)
+    if asset["kind"] == "asp_blockface":
+        claim_mode = str((req.claimed_state or {}).get("mode") or "")
+        if claim_mode == "broom_sighting" and age_from_upload_sec > 600.0:
+            signals["reasons"].append("asp_sighting_upload_lag_exceeded")
+            return AntifraudVerdict(False, "auto_rejected", 0.0, signals)
+        if claim_mode == "curb_audit":
+            if age_from_upload_sec > 7200.0:
+                signals["reasons"].append("asp_audit_upload_lag_exceeded")
+                return AntifraudVerdict(False, "auto_rejected", 0.0, signals)
+            if captured_at.astimezone(NYC_TZ).date() != eval_now.astimezone(NYC_TZ).date():
+                signals["reasons"].append("asp_audit_date_mismatch")
+                return AntifraudVerdict(False, "auto_rejected", 0.0, signals)
+
+    # 2. 64-bit Perceptual dHash Deduplication (primary + anchor self-copy + same-asset + cross-asset per-user)
+    if anchor_phash_64 is not None:
+        self_hamming = hamming_distance_64(phash_64, anchor_phash_64)
+        if self_hamming <= settings.dhash_max_hamming:
+            signals["reasons"].append("duplicate_primary_and_anchor_photo")
+            signals["hamming_distance"] = int(self_hamming)
+            return AntifraudVerdict(False, "auto_rejected", 0.0, signals)
+
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT submission_id, asset_id, user_id,
-                   bit_count((phash_64 # %(phash)s)::bit(64)) AS hamming_dist
+                   LEAST(
+                     bit_count((phash_64 # %(phash)s)::bit(64)),
+                     COALESCE(bit_count((anchor_phash_64 # %(phash)s)::bit(64)), 64)
+                   ) AS hamming_dist
             FROM submissions
             WHERE status != 'auto_rejected'
               AND is_canary = false
               AND (asset_id = %(asset_id)s OR user_id = %(user_id)s)
-              AND bit_count((phash_64 # %(phash)s)::bit(64)) <= %(max_hamming)s
+              AND (
+                bit_count((phash_64 # %(phash)s)::bit(64)) <= %(max_hamming)s
+                OR (
+                  anchor_phash_64 IS NOT NULL
+                  AND bit_count((anchor_phash_64 # %(phash)s)::bit(64)) <= %(max_hamming)s
+                )
+              )
             LIMIT 1
             """,
             {
@@ -151,18 +188,74 @@ def evaluate_submission(
             signals["hamming_distance"] = int(dup["hamming_dist"])
             return AntifraudVerdict(False, "auto_rejected", 0.0, signals)
 
-    # 3. Structure-Aware Geofencing
+        if anchor_phash_64 is not None:
+            cur.execute(
+                """
+                SELECT submission_id, asset_id,
+                       LEAST(
+                         bit_count((phash_64 # %(aphash)s)::bit(64)),
+                         COALESCE(bit_count((anchor_phash_64 # %(aphash)s)::bit(64)), 64)
+                       ) AS hamming_dist
+                FROM submissions
+                WHERE status != 'auto_rejected'
+                  AND is_canary = false
+                  AND (asset_id = %(asset_id)s OR user_id = %(user_id)s)
+                  AND (
+                    bit_count((phash_64 # %(aphash)s)::bit(64)) <= %(max_hamming)s
+                    OR (
+                      anchor_phash_64 IS NOT NULL
+                      AND bit_count((anchor_phash_64 # %(aphash)s)::bit(64)) <= %(max_hamming)s
+                    )
+                  )
+                LIMIT 1
+                """,
+                {
+                    "aphash": anchor_phash_64,
+                    "asset_id": asset["asset_id"],
+                    "user_id": user_id,
+                    "max_hamming": settings.dhash_max_hamming,
+                },
+            )
+            adup = cur.fetchone()
+            if adup is not None:
+                signals["reasons"].append("duplicate_anchor_phash")
+                signals["duplicate_of"] = str(adup["submission_id"])
+                signals["hamming_distance"] = int(adup["hamming_dist"])
+                return AntifraudVerdict(False, "auto_rejected", 0.0, signals)
+
+    # 3. Structure-Aware Geofencing & ASP Curb Guards
     structure_type = asset.get("structure_type") or "Subway"
     kind = asset["kind"]
     official_meta = asset.get("official_meta") or {}
-    is_underground = structure_type == "Subway" and kind != "subway_entrance"
+    is_underground = structure_type == "Subway" and kind not in ("subway_entrance", *ASP_KINDS)
 
     ref_lon: float | None = req.lon
     ref_lat: float | None = req.lat
     resolved_anchor_age: int | None = req.anchor_age_sec
 
+    if kind == "asp_sign_pole":
+        if not req.r2_anchor_key:
+            signals["reasons"].append("missing_sign_context_photo")
+            return AntifraudVerdict(False, "auto_rejected", 0.0, signals)
+        signals["verification_mode"] = "asp_sign_two_shot_gps"
+
+    if kind == "asp_blockface":
+        claim_mode = str((req.claimed_state or {}).get("mode") or "")
+        schedules = official_meta.get("schedules") or []
+        time_ok, time_reason, matched_win = evaluate_asp_time_fence(
+            schedules=schedules,
+            captured_at_utc=captured_at,
+            mode=claim_mode,
+        )
+        if not time_ok:
+            signals["reasons"].append(time_reason or "outside_asp_window")
+            return AntifraudVerdict(False, "auto_rejected", 0.0, signals)
+        signals["verification_mode"] = f"asp_{claim_mode}_time_fenced"
+        if matched_win:
+            signals["asp_window_matched"] = f"{matched_win.get('start_time')}-{matched_win.get('end_time')}"
+
     if not is_underground:
-        # Surface / Elevated / Open Cut / At Grade / Viaduct / Embankment / subway_entrance
+        # Surface / Elevated / Open Cut / At Grade / Viaduct / Embankment / subway_entrance / ASP Curb
         if req.lat is None or req.lon is None:
             signals["reasons"].append("missing_surface_gps")
             return AntifraudVerdict(False, "auto_rejected", 0.0, signals)
@@ -171,20 +264,25 @@ def evaluate_submission(
             signals["gps_accuracy_m"] = req.gps_accuracy_m
             return AntifraudVerdict(False, "auto_rejected", 0.0, signals)
 
-        allowed_radius_m = (
-            settings.surface_platform_geofence_m
-            if kind == "subway_platform_barrier"
-            else settings.surface_geofence_m
-        )
+        if kind == "subway_platform_barrier":
+            allowed_radius_m = settings.surface_platform_geofence_m
+        elif kind == "asp_sign_pole":
+            allowed_radius_m = settings.asp_sign_geofence_m
+        elif kind == "asp_blockface":
+            allowed_radius_m = settings.asp_blockface_geofence_m
+        else:
+            allowed_radius_m = settings.surface_geofence_m
+
+        target_geom_expr = "COALESCE(segment_geom, geom)" if kind == "asp_blockface" else "geom"
         with conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 SELECT ST_Distance(
-                  geom,
+                  {target_geom_expr},
                   ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography
                 ) AS dist_m,
                 ST_DWithin(
-                  geom,
+                  {target_geom_expr},
                   ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography,
                   %(radius)s
                 ) AS within_fence
@@ -318,34 +416,41 @@ def evaluate_submission(
                 ref_lon = float(entrance["lon"])
                 ref_lat = float(entrance["lat"])
 
-    # 4. Impossible-Travel Velocity Check (> 45 m/s ~ 100 mph from user's previous valid capture)
+    # 4. Bidirectional Impossible-Travel Velocity Check (> 45 m/s against BOTH nearest prior AND nearest next capture)
     if ref_lon is not None and ref_lat is not None:
+        neighbors: list[dict[str, Any]] = []
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT s.submission_id,
-                       s.captured_at,
-                       ST_Distance(
-                         COALESCE(s.capture_geom, ea.geom),
-                         ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography
-                       ) AS dist_m
-                FROM submissions s
-                LEFT JOIN canonical_assets ea ON ea.asset_id = s.entrance_anchor_id
-                WHERE s.user_id = %(user_id)s
-                  AND s.status NOT IN ('auto_rejected', 'rejected')
-                  AND s.is_canary = false
-                  AND COALESCE(s.capture_geom, ea.geom) IS NOT NULL
-                ORDER BY s.captured_at DESC
-                LIMIT 1
-                """,
-                {"user_id": user_id, "lon": ref_lon, "lat": ref_lat},
-            )
-            prev = cur.fetchone()
+            for op, order_dir in (("<=", "DESC"), (">=", "ASC")):
+                cur.execute(
+                    f"""
+                    SELECT s.submission_id,
+                           s.captured_at,
+                           ST_Distance(
+                             COALESCE(s.capture_geom, ea.geom),
+                             ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography
+                           ) AS dist_m
+                    FROM submissions s
+                    LEFT JOIN canonical_assets ea ON ea.asset_id = s.entrance_anchor_id
+                    WHERE s.user_id = %(user_id)s
+                      AND s.status NOT IN ('auto_rejected', 'rejected')
+                      AND s.is_canary = false
+                      AND COALESCE(s.capture_geom, ea.geom) IS NOT NULL
+                      AND s.captured_at {op} %(cat)s
+                    ORDER BY s.captured_at {order_dir}
+                    LIMIT 1
+                    """,
+                    {"user_id": user_id, "lon": ref_lon, "lat": ref_lat, "cat": captured_at},
+                )
+                row = cur.fetchone()
+                if row is not None:
+                    neighbors.append(row)
 
-        if prev is not None and prev["dist_m"] is not None:
-            dist_m = float(prev["dist_m"])
-            prev_ts = prev["captured_at"].astimezone(timezone.utc)
-            dt_sec = abs((captured_at - prev_ts).total_seconds())
+        for nb in neighbors:
+            if nb["dist_m"] is None:
+                continue
+            dist_m = float(nb["dist_m"])
+            nb_ts = nb["captured_at"].astimezone(timezone.utc)
+            dt_sec = abs((captured_at - nb_ts).total_seconds())
             if dist_m > 100.0:
                 implied_mps = float("inf") if dt_sec <= 0.0 else (dist_m / dt_sec)
                 signals["implied_velocity_mps"] = (

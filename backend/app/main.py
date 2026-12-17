@@ -35,9 +35,9 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
-        title="Streetlight.nyc Ground-Truth API",
-        version="0.1.0",
-        description="Milestone 1: NYC Subway Platform Edge Barriers & Elevator/Escalator Accessibility Ground Truth",
+        title="Streetlight.nyc Civic Ground-Truth Suite API",
+        version="0.2.0",
+        description="Streetlight.nyc Suite: App 01 Transit & Accessibility + App 02 Curb & Alternate Side Parking",
         lifespan=lifespan,
     )
     app.add_middleware(

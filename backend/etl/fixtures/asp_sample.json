@@ -1,0 +1,262 @@
+{
+  "nfid-uabd": [
+    {
+      "order_number": "S-406941",
+      "record_type": "Current",
+      "order_type": "S-",
+      "borough": "Brooklyn",
+      "on_street": "CLINTON STREET",
+      "from_street": "STATE STREET",
+      "to_street": "SCHERMERHORN STREET",
+      "side_of_street": "E",
+      "order_completed_on_date": "2017-02-21T00:00:00.000",
+      "sign_code": "PS-38BA",
+      "sign_description": "NO PARKING (SANITATION BROOM SYMBOL) TUESDAY 11:30AM-1PM --> (SUPERSEDES SP-385CA)",
+      "sign_size": "018 X 012",
+      "distance_from_intersection": "52",
+      "arrow_direction": "North",
+      "sheeting_type": "PNTD",
+      "support": "SAME",
+      "sign_x_coord": "985939",
+      "sign_y_coord": "191046"
+    },
+    {
+      "order_number": "S-01851062",
+      "record_type": "Current",
+      "order_type": "S-",
+      "borough": "Brooklyn",
+      "on_street": "CLINTON STREET",
+      "from_street": "LIVINGSTON STREET",
+      "to_street": "JORALEMON STREET",
+      "side_of_street": "E",
+      "order_completed_on_date": "2026-04-10T00:00:00.000",
+      "sign_code": "PS-38BA",
+      "sign_description": "NO PARKING (SANITATION BROOM SYMBOL) TUESDAY 11:30AM-1PM --> (SUPERSEDES SP-385CA)",
+      "sign_size": "018 X 012",
+      "distance_from_intersection": "34",
+      "arrow_direction": "North",
+      "sheeting_type": "PNTD",
+      "support": "SAME",
+      "sign_x_coord": "986100",
+      "sign_y_coord": "191485"
+    },
+    {
+      "order_number": "P-01733485",
+      "record_type": "Current",
+      "order_type": "P-",
+      "borough": "Brooklyn",
+      "on_street": "CLINTON STREET",
+      "from_street": "JORALEMON STREET",
+      "to_street": "REMSEN STREET",
+      "side_of_street": "E",
+      "order_completed_on_date": "2024-06-26T00:00:00.000",
+      "sign_code": "PS-38BA",
+      "sign_description": "NO PARKING (SANITATION BROOM SYMBOL) TUESDAY 11:30AM-1PM <-> (SUPERSEDES SP-385CA)",
+      "sign_size": "018 X 012",
+      "distance_from_intersection": "68",
+      "arrow_direction": "North",
+      "sheeting_type": "PNTD",
+      "support": "DR",
+      "sign_x_coord": "986185",
+      "sign_y_coord": "191763"
+    },
+    {
+      "order_number": "S-01668902",
+      "record_type": "Current",
+      "order_type": "S-",
+      "borough": "Brooklyn",
+      "on_street": "STERLING STREET",
+      "from_street": "WASHINGTON AVENUE",
+      "to_street": "BEDFORD AVENUE",
+      "side_of_street": "S",
+      "order_completed_on_date": "2023-09-13T00:00:00.000",
+      "sign_code": "PS-12B",
+      "sign_description": "NO PARKING (SANITATION BROOM SYMBOL) TUESDAY FRIDAY 8:30AM-10AM <-> (SUPERSEDES SP-846C)",
+      "sign_size": "018 X 012",
+      "distance_from_intersection": "127",
+      "sheeting_type": "PNTD",
+      "support": "LP",
+      "sign_x_coord": "995233",
+      "sign_y_coord": "180658"
+    },
+    {
+      "order_number": "P-01705128",
+      "record_type": "Current",
+      "order_type": "P-",
+      "borough": "Manhattan",
+      "on_street": "8 AVENUE",
+      "from_street": "WEST   12 STREET",
+      "to_street": "JANE STREET",
+      "side_of_street": "E",
+      "order_completed_on_date": "2024-03-04T00:00:00.000",
+      "sign_code": "PS-121B",
+      "sign_description": "NO PARKING (SANITATION BROOM SYMBOL) 7:30AM-8AM EXCEPT SUNDAY <->",
+      "sign_size": "018 X 012",
+      "distance_from_intersection": "117",
+      "sheeting_type": "PNTD",
+      "support": "DR",
+      "sign_x_coord": "982987",
+      "sign_y_coord": "208074"
+    },
+    {
+      "order_number": "S-01881204",
+      "record_type": "Current",
+      "order_type": "S-",
+      "borough": "Queens",
+      "on_street": "31 STREET",
+      "from_street": "DITMARS BOULEVARD",
+      "to_street": "23 AVENUE",
+      "side_of_street": "W",
+      "order_completed_on_date": "2025-05-12T00:00:00.000",
+      "sign_code": "PS-49B",
+      "sign_description": "NO PARKING (SANITATION BROOM SYMBOL) MONDAY THURSDAY 8:30AM-10AM <-> (SUPERSEDES SP-369C)",
+      "sign_size": "018 X 012",
+      "distance_from_intersection": "88",
+      "sheeting_type": "PNTD",
+      "support": "DR",
+      "sign_x_coord": "1008650",
+      "sign_y_coord": "221660"
+    },
+    {
+      "order_number": "P-9990001",
+      "record_type": "Current",
+      "order_type": "P-",
+      "borough": "Brooklyn",
+      "on_street": "CLINTON STREET",
+      "from_street": "STATE STREET",
+      "to_street": "SCHERMERHORN STREET",
+      "side_of_street": "E",
+      "sign_code": "PS-1GA",
+      "sign_description": "NO STANDING ANYTIME -->",
+      "distance_from_intersection": "12",
+      "sign_x_coord": "985930",
+      "sign_y_coord": "191020"
+    },
+    {
+      "order_number": "S-9990002",
+      "record_type": "Historical",
+      "order_type": "S-",
+      "borough": "Brooklyn",
+      "on_street": "CLINTON STREET",
+      "from_street": "STATE STREET",
+      "to_street": "SCHERMERHORN STREET",
+      "side_of_street": "E",
+      "sign_code": "PS-38BA",
+      "sign_description": "NO PARKING (SANITATION BROOM SYMBOL) TUESDAY 11:30AM-1PM -->",
+      "distance_from_intersection": "52",
+      "sign_x_coord": "985939",
+      "sign_y_coord": "191046"
+    },
+    {
+      "order_number": "S-9990003",
+      "record_type": "Current",
+      "order_type": "S-",
+      "borough": "Brooklyn",
+      "on_street": "CLINTON STREET",
+      "from_street": "STATE STREET",
+      "to_street": "SCHERMERHORN STREET",
+      "side_of_street": "E",
+      "sign_code": "PS-38BA",
+      "sign_description": "NO PARKING (SANITATION BROOM SYMBOL) TUESDAY 11:30AM-1PM -->",
+      "distance_from_intersection": "90"
+    }
+  ],
+  "inkn-q76z": [
+    {
+      "physicalid": "41021",
+      "boroughcode": "3",
+      "trafdir": "FT",
+      "full_street_name": "CLINTON ST",
+      "stname_label": "CLINTON ST",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [-73.994120, 40.690520],
+            [-73.993710, 40.691560]
+          ]
+        ]
+      }
+    },
+    {
+      "physicalid": "41022",
+      "boroughcode": "3",
+      "trafdir": "FT",
+      "full_street_name": "CLINTON ST",
+      "stname_label": "CLINTON ST",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [-73.993520, 40.691850],
+            [-73.993150, 40.692680]
+          ]
+        ]
+      }
+    },
+    {
+      "physicalid": "41023",
+      "boroughcode": "3",
+      "trafdir": "FT",
+      "full_street_name": "CLINTON ST",
+      "stname_label": "CLINTON ST",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [-73.993150, 40.692680],
+            [-73.992880, 40.693380]
+          ]
+        ]
+      }
+    },
+    {
+      "physicalid": "52814",
+      "boroughcode": "3",
+      "trafdir": "FT",
+      "full_street_name": "STERLING ST",
+      "stname_label": "STERLING ST",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [-73.961350, 40.662580],
+            [-73.959480, 40.662490]
+          ]
+        ]
+      }
+    },
+    {
+      "physicalid": "18204",
+      "boroughcode": "1",
+      "trafdir": "FT",
+      "full_street_name": "8 AVE",
+      "stname_label": "8 AVE",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [-74.004920, 40.737280],
+            [-74.004220, 40.738320]
+          ]
+        ]
+      }
+    },
+    {
+      "physicalid": "68412",
+      "boroughcode": "4",
+      "trafdir": "TW",
+      "full_street_name": "31 ST",
+      "stname_label": "31 ST",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [-73.912240, 40.774480],
+            [-73.911580, 40.775620]
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -745,3 +745,187 @@ body {
 .sl-modal-footer {
   margin-top: 14px;
 }
+
+/* Suite Switcher + App 02 Curb & ASP Vignelli Components */
+.sl-suite-switcher a.sl-seg-btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sl-asp-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--sl-hairline);
+  font-size: 0.84rem;
+}
+
+.sl-asp-in-effect {
+  background: var(--sl-accent-yellow);
+  color: #0a0a0b;
+}
+
+.sl-asp-suspended {
+  background: var(--sl-accent-green);
+  color: #ffffff;
+}
+
+.sl-asp-banner-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sl-subline-inline {
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.sl-day-bullet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  background: #0a0a0b;
+  color: #fafaf9;
+}
+
+.sl-tag-amber {
+  background: var(--sl-accent-yellow);
+  color: #0a0a0b;
+  border-color: #0a0a0b;
+}
+
+.sl-radar-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 2px solid #0a0a0b;
+  background: var(--sl-accent-yellow);
+  color: #0a0a0b;
+}
+
+.sl-radar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+}
+
+.sl-radar-body {
+  margin-top: 4px;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.sl-radar-guard {
+  margin-top: 6px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  border-top: 1px solid #0a0a0b;
+  padding-top: 4px;
+}
+
+/* Ticket Shield Printable Swiss DOF Hearing Dossier */
+.sl-dossier-sheet {
+  max-width: 820px;
+}
+
+.sl-dossier-body {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sl-dossier-banner {
+  border: 2px solid var(--sl-hairline);
+  padding: 12px 14px;
+  background: var(--sl-bg);
+}
+
+.sl-dossier-rule {
+  height: 4px;
+  background: var(--sl-ink);
+  margin-bottom: 8px;
+}
+
+.sl-dossier-toprow {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.sl-dossier-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 800;
+  font-size: 0.9rem;
+  padding: 4px 8px;
+  border: 2px solid var(--sl-hairline);
+}
+
+.sl-dossier-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.sl-dossier-box {
+  border: 1px solid var(--sl-hairline);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sl-dossier-desc {
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.sl-dossier-footer {
+  border-top: 2px solid var(--sl-hairline);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sl-hash-chip {
+  word-break: break-all;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .sl-no-print {
+    display: none !important;
+  }
+  .sl-dossier-backdrop {
+    position: static !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+  .sl-dossier-sheet {
+    border: none !important;
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+}

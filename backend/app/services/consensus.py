@@ -13,6 +13,12 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
 from app.config import get_settings
+from app.services.asp_calendar import NYC_TZ
+from app.services.r2 import get_r2_service
+from app.services.sweep_nyc import get_sweep_nyc_service
+
+TRANSIT_KINDS = ("subway_platform_barrier", "subway_entrance", "elevator_escalator")
+ASP_KINDS = ("asp_sign_pole", "asp_blockface")
 
 TIER_WEIGHTS = {
     1: Decimal("0.75"),
@@ -35,9 +41,17 @@ def select_next_review_card(
     conn: psycopg.Connection,
     voter_id: UUID,
     force_canary: bool | None = None,
+    module: str | None = None,
 ) -> dict[str, Any] | None:
     """Return the next eligible peer-review submission (injecting ~10% opaque gold-standard canaries)."""
     card: dict[str, Any] | None = None
+    kind_filter = (
+        list(TRANSIT_KINDS)
+        if module == "transit"
+        else list(ASP_KINDS)
+        if module == "asp"
+        else None
+    )
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -63,17 +77,24 @@ def select_next_review_card(
             )
         )
 
+        kind_clause = "AND a.kind::text = ANY(%(kinds)s)" if kind_filter else ""
+
         if should_try_canary:
+            canary_params: dict[str, Any] = {"vid": voter_id}
+            if kind_filter:
+                canary_params["kinds"] = kind_filter
             cur.execute(
-                """
+                f"""
                 SELECT s.submission_id, s.asset_id, s.r2_object_key, s.r2_anchor_key,
                        s.claimed_state, s.captured_at, s.is_canary,
                        a.kind::text AS asset_kind, a.external_key, a.structure_type,
-                       a.borough, a.official_meta
+                       a.borough, a.cscl_physical_id, a.official_meta
                 FROM submissions s
                 JOIN canonical_assets a ON a.asset_id = s.asset_id
                 WHERE s.is_canary = true
+                  AND s.pii_redacted = false
                   AND s.user_id != %(vid)s
+                  {kind_clause}
                   AND NOT EXISTS (
                     SELECT 1 FROM verification_votes v
                     WHERE v.submission_id = s.submission_id AND v.voter_id = %(vid)s
@@ -81,24 +102,28 @@ def select_next_review_card(
                 ORDER BY random()
                 LIMIT 1
                 """,
-                {"vid": voter_id},
+                canary_params,
             )
             card = cur.fetchone()
 
         if card is None:
             # Fetch oldest eligible pending_peer_review item excluding self and >=3 pair votes in 7d
+            params: dict[str, Any] = {"vid": voter_id, "max_pair": MAX_PAIR_VOTES_7D}
+            if kind_filter:
+                params["kinds"] = kind_filter
             cur.execute(
-                """
+                f"""
                 SELECT s.submission_id, s.asset_id, s.r2_object_key, s.r2_anchor_key,
                        s.claimed_state, s.captured_at, s.is_canary,
                        a.kind::text AS asset_kind, a.external_key, a.structure_type,
-                       a.borough, a.official_meta
+                       a.borough, a.cscl_physical_id, a.official_meta
                 FROM submissions s
                 JOIN canonical_assets a ON a.asset_id = s.asset_id
                 WHERE s.status = 'pending_peer_review'
                   AND s.is_canary = false
                   AND s.pii_redacted = false
                   AND s.user_id != %(vid)s
+                  {kind_clause}
                   AND NOT EXISTS (
                     SELECT 1 FROM verification_votes v
                     WHERE v.submission_id = s.submission_id AND v.voter_id = %(vid)s
@@ -115,7 +140,7 @@ def select_next_review_card(
                 ORDER BY s.uploaded_at ASC
                 LIMIT 1
                 """,
-                {"vid": voter_id, "max_pair": MAX_PAIR_VOTES_7D},
+                params,
             )
             card = cur.fetchone()
 
@@ -148,12 +173,14 @@ def record_vote_and_resolve(
     settings = get_settings()
     now = datetime.now(timezone.utc)
 
+    r2_keys_to_purge: list[str] = []
+
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT submission_id, asset_id, user_id, claimed_state, status::text AS status,
                    is_canary, canary_expected_verdict::text AS canary_expected_verdict,
-                   escrow_points
+                   escrow_points, captured_at, r2_object_key, r2_anchor_key
             FROM submissions
             WHERE submission_id = %(sid)s
             FOR UPDATE
@@ -196,7 +223,7 @@ def record_vote_and_resolve(
         if cur.fetchone() is not None:
             raise HTTPException(status_code=409, detail="Already voted on this submission")
 
-        # Enforce server-measured elapsed time on the same PostgreSQL clock (zero host/VM clock skew)
+        # Enforce server-side queue assignment (closes direct vote bypass of random routing, canaries & timing)
         cur.execute(
             """
             SELECT GREATEST(
@@ -205,13 +232,21 @@ def record_vote_and_resolve(
             )::int AS server_ms
             FROM review_assignments
             WHERE voter_id = %(vid)s AND submission_id = %(sid)s
+            FOR UPDATE
             """,
             {"vid": voter_id, "sid": submission_id},
         )
         assign_row = cur.fetchone()
-        effective_ms = int(response_ms)
-        if assign_row is not None and assign_row["server_ms"] is not None:
-            effective_ms = min(effective_ms, int(assign_row["server_ms"]))
+        if assign_row is None or assign_row["server_ms"] is None:
+            raise HTTPException(
+                status_code=403,
+                detail="Submission was not assigned to this reviewer via /review/next",
+            )
+        effective_ms = min(int(response_ms), int(assign_row["server_ms"]))
+        cur.execute(
+            "DELETE FROM review_assignments WHERE voter_id = %(vid)s AND submission_id = %(sid)s",
+            {"vid": voter_id, "sid": submission_id},
+        )
 
         if not sub["is_canary"]:
             if sub["status"] != "pending_peer_review":
@@ -395,13 +430,18 @@ def record_vote_and_resolve(
 
         if has_trusted_pii_flag:
             new_status = "disputed"
+            sanitized_claim = dict(sub["claimed_state"] or {})
+            sanitized_claim.pop("observed_schedule_note", None)
             cur.execute(
                 """
                 UPDATE submissions
-                SET status = 'disputed', pii_redacted = true, resolved_at = now()
+                SET status = 'disputed',
+                    pii_redacted = true,
+                    claimed_state = %(claim)s,
+                    resolved_at = now()
                 WHERE submission_id = %(sid)s
                 """,
-                {"sid": submission_id},
+                {"sid": submission_id, "claim": Jsonb(sanitized_claim)},
             )
             cur.execute(
                 """
@@ -411,6 +451,10 @@ def record_vote_and_resolve(
                 """,
                 {"escrow": escrow_pts, "uid": sub["user_id"]},
             )
+            if sub.get("r2_object_key"):
+                r2_keys_to_purge.append(str(sub["r2_object_key"]))
+            if sub.get("r2_anchor_key"):
+                r2_keys_to_purge.append(str(sub["r2_anchor_key"]))
         elif confirm_w >= QUORUM_DISPUTE_SPLIT and reject_w >= QUORUM_DISPUTE_SPLIT:
             new_status = "disputed"
             cur.execute(
@@ -433,7 +477,7 @@ def record_vote_and_resolve(
             new_status = "verified"
             cur.execute(
                 """
-                SELECT verified_state
+                SELECT kind::text AS kind, cscl_physical_id, official_meta, verified_state
                 FROM canonical_assets
                 WHERE asset_id = %(aid)s
                 FOR UPDATE
@@ -443,7 +487,27 @@ def record_vote_and_resolve(
             asset_row = cur.fetchone()
             prev_state = asset_row["verified_state"] or {}
             claimed_state = sub["claimed_state"] or {}
-            is_delta_change = claimed_state != prev_state
+            asset_kind = asset_row["kind"]
+
+            if asset_kind == "asp_sign_pole":
+                # Only actual discrepancy_type transitions qualify for 2x delta bounty (no 1-char note farming)
+                is_delta_change = claimed_state.get("discrepancy_type") != prev_state.get("discrepancy_type")
+            elif asset_kind == "asp_blockface":
+                if claimed_state.get("mode") == "broom_sighting":
+                    # Live sightings earn normal points and never steal the 6h delta cooldown from curb audits
+                    is_delta_change = False
+                else:
+                    sub_nyc_date = sub["captured_at"].astimezone(NYC_TZ).date()
+                    verdict_changed = claimed_state.get("curb_verdict") != prev_state.get("curb_verdict")
+                    dsny_contradiction = (
+                        claimed_state.get("curb_verdict") in ("center_lane_bypass", "ghost_no_show")
+                        and get_sweep_nyc_service().was_swept_on_nyc_date(
+                            asset_row["cscl_physical_id"], sub_nyc_date
+                        )
+                    )
+                    is_delta_change = verdict_changed or dsny_contradiction
+            else:
+                is_delta_change = claimed_state != prev_state
 
             on_cooldown = False
             if is_delta_change and settings.delta_cooldown_hours > 0:
@@ -457,6 +521,23 @@ def record_vote_and_resolve(
                     LIMIT 1
                     """,
                     {"aid": sub["asset_id"], "cutoff": cutoff},
+                )
+                on_cooldown = cur.fetchone() is not None
+
+            # Additional per-NYC-day cap on asp_blockface 2x audit bounties
+            if is_delta_change and not on_cooldown and asset_kind == "asp_blockface":
+                nyc_day_start = (
+                    now.astimezone(NYC_TZ).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+                )
+                cur.execute(
+                    """
+                    SELECT 1 FROM asset_state_history
+                    WHERE asset_id = %(aid)s
+                      AND is_delta_change = true
+                      AND promoted_at >= %(day_start)s
+                    LIMIT 1
+                    """,
+                    {"aid": sub["asset_id"], "day_start": nyc_day_start},
                 )
                 on_cooldown = cur.fetchone() is not None
 
@@ -475,9 +556,10 @@ def record_vote_and_resolve(
             cur.execute(
                 """
                 INSERT INTO asset_state_history (
-                  asset_id, winning_submission, previous_state, new_state, is_delta_change
+                  asset_id, winning_submission, previous_state, new_state,
+                  is_delta_change, official_meta_snapshot
                 )
-                VALUES (%(aid)s, %(sid)s, %(prev)s, %(new)s, %(delta)s)
+                VALUES (%(aid)s, %(sid)s, %(prev)s, %(new)s, %(delta)s, %(meta_snap)s)
                 """,
                 {
                     "aid": sub["asset_id"],
@@ -485,6 +567,7 @@ def record_vote_and_resolve(
                     "prev": Jsonb(prev_state),
                     "new": Jsonb(claimed_state),
                     "delta": is_delta_change,
+                    "meta_snap": Jsonb(asset_row["official_meta"] or {}),
                 },
             )
             cur.execute(
@@ -561,12 +644,16 @@ def record_vote_and_resolve(
             )
 
         conn.commit()
-        return {
-            "vote_id": vote_id,
-            "submission_id": submission_id,
-            "submission_status": new_status,
-            "weight_applied": float(weight_applied),
-            "voter_points_balance": voter_points,
-            "voter_vote_weight": float(new_vote_weight),
-            "is_delta_change": is_delta_change,
-        }
+    if r2_keys_to_purge:
+        r2 = get_r2_service()
+        for key in r2_keys_to_purge:
+            r2.delete_object_quietly(key)
+    return {
+        "vote_id": vote_id,
+        "submission_id": submission_id,
+        "submission_status": new_status,
+        "weight_applied": float(weight_applied),
+        "voter_points_balance": voter_points,
+        "voter_vote_weight": float(new_vote_weight),
+        "is_delta_change": is_delta_change,
+    }

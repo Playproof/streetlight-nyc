@@ -146,37 +146,54 @@ class AssetRow:
     lon: float
     lat: float
     official_meta: dict[str, Any]
+    cscl_physical_id: int | None = None
+    segment_geojson: dict[str, Any] | None = None
 
 
-def fetch_socrata_dataset(uid: str, app_token: str | None = None) -> list[dict[str, Any]]:
-    """Fetch all rows from a Socrata dataset with mandatory 50,000-row pagination."""
+def fetch_socrata_dataset(
+    uid: str,
+    app_token: str | None = None,
+    portal: str = SOCRATA_PORTAL,
+    where: str | None = None,
+    select: str | None = None,
+    max_rows: int | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch rows from any Socrata dataset with mandatory 50,000-row pagination."""
     headers: dict[str, str] = {"Accept": "application/json"}
     if app_token and app_token != "your_tyler_app_token":
         headers["X-App-Token"] = app_token
 
     rows: list[dict[str, Any]] = []
     offset = 0
-    url = f"https://{SOCRATA_PORTAL}/resource/{uid}.json"
+    url = f"https://{portal}/resource/{uid}.json"
 
-    with httpx.Client(timeout=45.0, headers=headers) as client:
+    with httpx.Client(timeout=60.0, headers=headers) as client:
         while True:
-            resp = client.get(
-                url,
-                params={
-                    "$limit": SOCRATA_PAGE_SIZE,
-                    "$offset": offset,
-                    "$order": ":id ASC",
-                },
-            )
+            page_limit = SOCRATA_PAGE_SIZE
+            if max_rows is not None:
+                remaining = max_rows - len(rows)
+                if remaining <= 0:
+                    break
+                page_limit = min(page_limit, remaining)
+            params: dict[str, Any] = {
+                "$limit": page_limit,
+                "$offset": offset,
+                "$order": ":id ASC",
+            }
+            if where:
+                params["$where"] = where
+            if select:
+                params["$select"] = select
+            resp = client.get(url, params=params)
             resp.raise_for_status()
             batch = resp.json()
             if not isinstance(batch, list):
-                raise RuntimeError(f"Unexpected non-list Socrata payload from {uid}")
+                raise RuntimeError(f"Unexpected non-list Socrata payload from {portal}/{uid}")
             rows.extend(batch)
-            if len(batch) < SOCRATA_PAGE_SIZE:
+            if len(batch) < page_limit:
                 break
-            offset += SOCRATA_PAGE_SIZE
-    logger.info("Fetched %d rows from %s (%s)", len(rows), SOCRATA_PORTAL, uid)
+            offset += len(batch)
+    logger.info("Fetched %d rows from %s (%s)", len(rows), portal, uid)
     return rows
 
 
@@ -448,6 +465,8 @@ INSERT INTO canonical_assets (
   structure_type,
   borough,
   geom,
+  cscl_physical_id,
+  segment_geom,
   official_meta,
   updated_at
 )
@@ -462,24 +481,36 @@ VALUES (
   %(structure_type)s,
   %(borough)s,
   ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography,
+  %(cscl_physical_id)s,
+  CASE
+    WHEN %(segment_geojson)s::text IS NOT NULL
+    THEN ST_SetSRID(ST_Multi(ST_GeomFromGeoJSON(%(segment_geojson)s::text)), 4326)::geography
+    ELSE NULL
+  END,
   %(official_meta)s,
   now()
 )
 ON CONFLICT (socrata_uid, external_key) DO UPDATE SET
-  kind           = EXCLUDED.kind,
-  socrata_portal = EXCLUDED.socrata_portal,
-  complex_id     = EXCLUDED.complex_id,
-  station_id     = EXCLUDED.station_id,
-  gtfs_stop_id   = EXCLUDED.gtfs_stop_id,
-  structure_type = EXCLUDED.structure_type,
-  borough        = EXCLUDED.borough,
-  geom           = EXCLUDED.geom,
-  official_meta  = EXCLUDED.official_meta,
-  updated_at     = now();
+  kind             = EXCLUDED.kind,
+  socrata_portal   = EXCLUDED.socrata_portal,
+  complex_id       = EXCLUDED.complex_id,
+  station_id       = EXCLUDED.station_id,
+  gtfs_stop_id     = EXCLUDED.gtfs_stop_id,
+  structure_type   = EXCLUDED.structure_type,
+  borough          = EXCLUDED.borough,
+  geom             = EXCLUDED.geom,
+  cscl_physical_id = EXCLUDED.cscl_physical_id,
+  segment_geom     = EXCLUDED.segment_geom,
+  official_meta    = EXCLUDED.official_meta,
+  updated_at       = now();
 """
 
 
-def upsert_assets(database_url: str, assets: list[AssetRow]) -> dict[str, int]:
+def upsert_assets(
+    database_url: str,
+    assets: list[AssetRow],
+    kinds_filter: tuple[str, ...] | None = None,
+) -> dict[str, int]:
     with psycopg.connect(database_url) as conn:
         with conn.cursor() as cur:
             params = [
@@ -495,12 +526,31 @@ def upsert_assets(database_url: str, assets: list[AssetRow]) -> dict[str, int]:
                     "borough": a.borough,
                     "lon": a.lon,
                     "lat": a.lat,
+                    "cscl_physical_id": a.cscl_physical_id,
+                    "segment_geojson": (
+                        json.dumps(a.segment_geojson) if a.segment_geojson is not None else None
+                    ),
                     "official_meta": Jsonb(a.official_meta),
                 }
                 for a in assets
             ]
-            cur.executemany(UPSERT_SQL, params)
-            cur.execute("SELECT kind::text, COUNT(*) FROM canonical_assets GROUP BY kind ORDER BY kind")
+            if params:
+                cur.executemany(UPSERT_SQL, params)
+            if kinds_filter:
+                cur.execute(
+                    """
+                    SELECT kind::text, COUNT(*)
+                    FROM canonical_assets
+                    WHERE kind::text = ANY(%(kinds)s)
+                    GROUP BY kind
+                    ORDER BY kind
+                    """,
+                    {"kinds": list(kinds_filter)},
+                )
+            else:
+                cur.execute(
+                    "SELECT kind::text, COUNT(*) FROM canonical_assets GROUP BY kind ORDER BY kind"
+                )
             counts = {row[0]: int(row[1]) for row in cur.fetchall()}
         conn.commit()
     return counts

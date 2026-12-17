@@ -3,11 +3,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { fetchNextReviewCard, submitPeerVote } from "@/lib/api";
-import type { ReviewCard } from "@/lib/types";
+import type { ReviewCard, SuiteApp } from "@/lib/types";
 import { MtaBullet } from "./MtaBullet";
 
 interface SwipeQueuePanelProps {
   isAuthenticated: boolean;
+  defaultModule?: "all" | SuiteApp;
   onVoteRecorded: () => void;
 }
 
@@ -19,7 +20,8 @@ function normalizeStructureKey(raw: string | null | undefined): string {
     s === "AtGrade" ||
     s === "OpenCut" ||
     s === "Viaduct" ||
-    s === "Embankment"
+    s === "Embankment" ||
+    s === "Curb"
   ) {
     return s;
   }
@@ -28,14 +30,17 @@ function normalizeStructureKey(raw: string | null | undefined): string {
 
 export function SwipeQueuePanel({
   isAuthenticated,
+  defaultModule = "all",
   onVoteRecorded
 }: SwipeQueuePanelProps) {
   const t = useTranslations("review");
   const tMap = useTranslations("map");
   const tCam = useTranslations("camera");
+  const tAsp = useTranslations("asp");
   const tStructures = useTranslations("structures");
   const tStatuses = useTranslations("statuses");
 
+  const [moduleFilter, setModuleFilter] = useState<"all" | SuiteApp>(defaultModule);
   const [card, setCard] = useState<ReviewCard | null>(null);
   const [loading, setLoading] = useState(true);
   const [voting, setVoting] = useState(false);
@@ -43,20 +48,24 @@ export function SwipeQueuePanel({
     null
   );
   const imageLoadedAtRef = useRef<number>(0);
+  const fetchSeqRef = useRef<number>(0);
 
   const loadNext = useCallback(async () => {
     if (!isAuthenticated) return;
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
+    setCard(null);
     try {
-      const next = await fetchNextReviewCard();
+      const next = await fetchNextReviewCard(moduleFilter === "all" ? undefined : moduleFilter);
+      if (seq !== fetchSeqRef.current) return;
       setCard(next);
       imageLoadedAtRef.current = performance.now();
     } catch {
-      setCard(null);
+      if (seq === fetchSeqRef.current) setCard(null);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, moduleFilter]);
 
   useEffect(() => {
     loadNext();
@@ -91,6 +100,28 @@ export function SwipeQueuePanel({
       if (op === "out_of_service") return tCam("elevatorOut");
       if (op === "restricted") return tCam("elevatorRestricted");
       return tCam("elevatorWorking");
+    }
+    if (item.asset_kind === "asp_sign_pole") {
+      const discMap: Record<string, string> = {
+        matches_dot: tCam("aspSignMatchesDot"),
+        missing_sign: tCam("aspSignMissing"),
+        twisted_arrow: tCam("aspSignTwisted"),
+        obscured_unreadable: tCam("aspSignObscured"),
+        conflicting_signs: tCam("aspSignConflicting"),
+        temp_paper_override: tCam("aspSignTempPaper")
+      };
+      const d = String(cs.discrepancy_type || "");
+      const label = discMap[d] || d;
+      const note = typeof cs.observed_schedule_note === "string" ? cs.observed_schedule_note : "";
+      return note ? `${label} · ${note}` : label;
+    }
+    if (item.asset_kind === "asp_blockface") {
+      const verdict = String(cs.curb_verdict || "");
+      if (verdict === "broom_spotted") return tCam("aspVerdictBroomSpotted");
+      if (verdict === "swept_clean") return tCam("aspVerdictSweptClean");
+      if (verdict === "center_lane_bypass") return tCam("aspVerdictCenterBypass");
+      if (verdict === "ghost_no_show") return tCam("aspVerdictGhostNoShow");
+      return verdict;
     }
     return cs.accessible_entry_open ? tCam("entranceOpen") : tCam("entranceClosed");
   }
@@ -127,6 +158,9 @@ export function SwipeQueuePanel({
       });
       onVoteRecorded();
       await loadNext();
+    } catch {
+      // Recover cleanly from 409 (already resolved) or 403 (expired assignment) by advancing queue
+      await loadNext();
     } finally {
       setVoting(false);
     }
@@ -144,6 +178,12 @@ export function SwipeQueuePanel({
   const routes = Array.isArray(card?.official_meta?.routes)
     ? (card?.official_meta?.routes as string[])
     : [];
+  const dayBadge =
+    typeof card?.official_meta?.day_badge === "string" ? card.official_meta.day_badge : null;
+  const dotDesc =
+    typeof card?.official_meta?.sign_description === "string"
+      ? card.official_meta.sign_description
+      : null;
 
   return (
     <section className="sl-panel" data-testid="review-panel">
@@ -152,9 +192,35 @@ export function SwipeQueuePanel({
           <h2 className="sl-section-title">{t("title")}</h2>
           <p className="sl-muted">{t("subtitle")}</p>
         </div>
-        <button type="button" className="sl-btn" onClick={loadNext} disabled={loading}>
-          {t("refreshBtn")}
-        </button>
+        <div className="sl-btn-group">
+          <button
+            type="button"
+            className={`sl-btn sl-btn-compact ${moduleFilter === "all" ? "sl-btn-active" : ""}`}
+            onClick={() => setModuleFilter("all")}
+            data-testid="review-filter-all"
+          >
+            {t("filterAll")}
+          </button>
+          <button
+            type="button"
+            className={`sl-btn sl-btn-compact ${moduleFilter === "transit" ? "sl-btn-active" : ""}`}
+            onClick={() => setModuleFilter("transit")}
+            data-testid="review-filter-transit"
+          >
+            {t("filterTransit")}
+          </button>
+          <button
+            type="button"
+            className={`sl-btn sl-btn-compact ${moduleFilter === "asp" ? "sl-btn-active" : ""}`}
+            onClick={() => setModuleFilter("asp")}
+            data-testid="review-filter-asp"
+          >
+            {t("filterAsp")}
+          </button>
+          <button type="button" className="sl-btn sl-btn-compact" onClick={loadNext} disabled={loading}>
+            {t("refreshBtn")}
+          </button>
+        </div>
       </div>
 
       {lastResult && (
@@ -175,7 +241,7 @@ export function SwipeQueuePanel({
           {t("emptyQueue")}
         </div>
       ) : (
-        <div className="sl-review-card" data-testid="review-card">
+        <div className="sl-review-card" key={card.submission_id} data-testid="review-card">
           <div className="sl-review-meta">
             <div>
               <div className="sl-eyebrow">
@@ -187,6 +253,7 @@ export function SwipeQueuePanel({
               </h3>
             </div>
             <div className="sl-route-row">
+              {dayBadge && <span className="sl-day-bullet">{dayBadge}</span>}
               {routes.map((r) => (
                 <MtaBullet key={r} route={r} />
               ))}
@@ -225,11 +292,46 @@ export function SwipeQueuePanel({
                 {formatLocalizedClaim(card)}
               </div>
             </div>
+            {dotDesc && (
+              <div>
+                <span className="sl-eyebrow">{t("dotOfficialLabel")}</span>
+                <div className="sl-code-chip">{dotDesc}</div>
+              </div>
+            )}
             {card.live_outage && (
               <div>
                 <span className="sl-eyebrow">{t("mtaStatusLabel")}</span>
                 <div className="sl-meta-tag">
                   {card.live_outage.is_out ? tMap("mtaOutTag") : tMap("mtaOkTag")}
+                </div>
+              </div>
+            )}
+            <div>
+              <span className="sl-eyebrow">{t("capturedAtLabel")}</span>
+              <div className="sl-meta-tag" data-testid="review-captured-at">
+                {new Date(card.captured_at).toLocaleString("en-US", {
+                  timeZone: "America/New_York",
+                  dateStyle: "short",
+                  timeStyle: "short"
+                })}{" "}
+                NYC
+              </div>
+            </div>
+            {card.sweep_nyc && (
+              <div>
+                <span className="sl-eyebrow">{t("sweepStatusLabel")}</span>
+                <div className="sl-meta-tag">
+                  {card.sweep_nyc.swept_logged
+                    ? `${tAsp("sweepLogged")}${
+                        card.sweep_nyc.date_visited
+                          ? ` (${new Date(card.sweep_nyc.date_visited).toLocaleString("en-US", {
+                              timeZone: "America/New_York",
+                              dateStyle: "short",
+                              timeStyle: "short"
+                            })})`
+                          : ""
+                      }`
+                    : tAsp("sweepNone")}
                 </div>
               </div>
             )}

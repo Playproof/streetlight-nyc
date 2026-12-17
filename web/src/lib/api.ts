@@ -1,5 +1,13 @@
 import { offlineDb, type OutboxSubmission } from "./offlineDb";
-import type { NearbyAsset, ReviewCard, UserProfile } from "./types";
+import type {
+  AspCalendarDay,
+  AspCalendarResponse,
+  NearbyAsset,
+  ReviewCard,
+  SuiteApp,
+  TicketShieldDossier,
+  UserProfile
+} from "./types";
 
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000/api/v1";
@@ -71,14 +79,23 @@ export async function logoutSession(): Promise<void> {
   await Promise.all([offlineDb.breadcrumbs.clear(), offlineDb.outbox.clear()]);
 }
 
+const TRANSIT_KINDS = new Set([
+  "subway_platform_barrier",
+  "subway_entrance",
+  "elevator_escalator"
+]);
+const ASP_KINDS = new Set(["asp_sign_pole", "asp_blockface"]);
+
 export async function fetchNearbyAssetsWithOfflineFallback(
   lat: number,
   lon: number,
-  radius_m = 1200
+  radius_m = 1200,
+  module?: SuiteApp
 ): Promise<{ assets: NearbyAsset[]; fromCache: boolean }> {
   try {
+    const modParam = module ? `&module=${encodeURIComponent(module)}` : "";
     const res = await apiFetch(
-      `/assets/nearby?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&radius_m=${radius_m}`
+      `/assets/nearby?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&radius_m=${radius_m}${modParam}`
     );
     if (!res.ok) throw new Error("ASSETS_HTTP_ERR");
     const assets: NearbyAsset[] = await res.json();
@@ -86,8 +103,56 @@ export async function fetchNearbyAssetsWithOfflineFallback(
     return { assets, fromCache: false };
   } catch {
     const cached = await offlineDb.cachedAssets.toArray();
-    return { assets: cached, fromCache: true };
+    const filtered =
+      module === "transit"
+        ? cached.filter((a) => TRANSIT_KINDS.has(a.kind))
+        : module === "asp"
+          ? cached.filter((a) => ASP_KINDS.has(a.kind))
+          : cached;
+    return { assets: filtered, fromCache: true };
   }
+}
+
+function todayNycIso(): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/New_York",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === "year")?.value || "2026";
+    const m = parts.find((p) => p.type === "month")?.value || "01";
+    const d = parts.find((p) => p.type === "day")?.value || "01";
+    return `${y}-${m}-${d}`;
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+export async function fetchAspCalendarWithOfflineFallback(
+  days = 14
+): Promise<{ today: AspCalendarDay | null; days: AspCalendarDay[]; fromCache: boolean }> {
+  try {
+    const res = await apiFetch(`/asp/calendar?days=${encodeURIComponent(days)}`);
+    if (!res.ok) throw new Error("ASP_CAL_HTTP_ERR");
+    const data: AspCalendarResponse = await res.json();
+    if (data.days.length > 0) {
+      await offlineDb.aspCalendar.bulkPut(data.days);
+    }
+    return { today: data.today, days: data.days, fromCache: false };
+  } catch {
+    const cached = await offlineDb.aspCalendar.orderBy("date").toArray();
+    const todayKey = todayNycIso();
+    const today = cached.find((d) => d.date === todayKey) || cached[0] || null;
+    return { today, days: cached, fromCache: true };
+  }
+}
+
+export async function fetchTicketShieldDossier(assetId: string): Promise<TicketShieldDossier> {
+  const res = await apiFetch(`/export/ticket-shield/${encodeURIComponent(assetId)}`);
+  if (!res.ok) throw new Error("TICKET_SHIELD_UNAVAILABLE");
+  return res.json();
 }
 
 export async function mintUndergroundSessionToken(params: {
@@ -238,10 +303,18 @@ async function uploadSingleOutboxItem(item: OutboxSubmission): Promise<void> {
       createRes.status >= 400 && createRes.status < 500 && createRes.status !== 429
     );
   }
+  const created = await createRes.json().catch(() => null);
+  if (created && created.status === "auto_rejected") {
+    // Surface auto-rejection clearly in Outbox rather than silently discarding user capture
+    throw new OutboxSyncError("errSubmit", true);
+  }
 }
 
-export async function fetchNextReviewCard(): Promise<ReviewCard | null> {
-  const res = await apiFetch("/review/next");
+export async function fetchNextReviewCard(
+  module?: SuiteApp
+): Promise<ReviewCard | null> {
+  const query = module ? `?module=${encodeURIComponent(module)}` : "";
+  const res = await apiFetch(`/review/next${query}`);
   if (res.status === 204) return null;
   if (!res.ok) throw new Error("REVIEW_FETCH_FAILED");
   return res.json();

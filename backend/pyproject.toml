@@ -36,6 +36,7 @@ include = ["app*", "etl*"]
 
 [tool.setuptools.package-data]
 "app.services" = ["models/*.onnx"]
+"app.data" = ["*.ics"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -31,10 +31,16 @@ export function CameraCaptureModal({
   const [liveCoords, setLiveCoords] = useState(coords);
   const [acquiringGps, setAcquiringGps] = useState(false);
 
+  const isAspSign = asset.kind === "asp_sign_pole";
+  const isAspBlockface = asset.kind === "asp_blockface";
   const isUnderground =
     asset.structure_type === "Subway" &&
     asset.kind !== "subway_entrance" &&
+    !isAspSign &&
+    !isAspBlockface &&
     !(asset.kind === "elevator_escalator" && Boolean(asset.official_meta.street_access) && liveCoords);
+
+  const requiresAnchorShot = isUnderground || isAspSign;
 
   const breadcrumbValid =
     Boolean(breadcrumb) &&
@@ -58,6 +64,24 @@ export function CameraCaptureModal({
     "working" | "out_of_service" | "restricted"
   >("working");
   const [entranceOpen, setEntranceOpen] = useState(true);
+
+  const [aspDiscrepancy, setAspDiscrepancy] = useState<
+    | "matches_dot"
+    | "missing_sign"
+    | "twisted_arrow"
+    | "obscured_unreadable"
+    | "conflicting_signs"
+    | "temp_paper_override"
+  >("missing_sign");
+  const [aspSignNote, setAspSignNote] = useState("");
+
+  const defaultAspMode =
+    asset.asp_live?.phase === "post_window_audit" ? "curb_audit" : "broom_sighting";
+  const [aspMode, setAspMode] = useState<"broom_sighting" | "curb_audit">(defaultAspMode);
+  const [aspCurbVerdict, setAspCurbVerdict] = useState<
+    "swept_clean" | "center_lane_bypass" | "ghost_no_show"
+  >("center_lane_bypass");
+
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -160,12 +184,26 @@ export function CameraCaptureModal({
     if (asset.kind === "elevator_escalator") {
       return { operational_status: elevatorStatus };
     }
+    if (asset.kind === "asp_sign_pole") {
+      return {
+        discrepancy_type: aspDiscrepancy,
+        observed_schedule_note: aspSignNote.trim() || null
+      };
+    }
+    if (asset.kind === "asp_blockface") {
+      return {
+        mode: aspMode,
+        curb_verdict: aspMode === "broom_sighting" ? "broom_spotted" : aspCurbVerdict
+      };
+    }
     return { accessible_entry_open: entranceOpen };
   }
 
   const hasValidLocationProof = isUnderground
     ? Boolean(anchorShot) && breadcrumbValid
-    : Boolean(liveCoords);
+    : isAspSign
+      ? Boolean(liveCoords) && Boolean(anchorShot)
+      : Boolean(liveCoords);
 
   const canSubmit = Boolean(primaryShot) && hasValidLocationProof && !submitting;
 
@@ -185,7 +223,7 @@ export function CameraCaptureModal({
         asset_label: `${asset.official_meta.stop_name || asset.external_key}`,
         structure_type: asset.structure_type,
         primary_webp: primaryShot.webpBlob,
-        anchor_webp: isUnderground && anchorShot ? anchorShot.webpBlob : null,
+        anchor_webp: requiresAnchorShot && anchorShot ? anchorShot.webpBlob : null,
         captured_at: capturedAtIso,
         lat: isUnderground ? null : liveCoords!.lat,
         lon: isUnderground ? null : liveCoords!.lon,
@@ -225,6 +263,10 @@ export function CameraCaptureModal({
 
         {isUnderground && !breadcrumbValid && (
           <div className="sl-alert-box">{t("undergroundRequirement")}</div>
+        )}
+
+        {isAspSign && !anchorShot && (
+          <div className="sl-meta-tag">{t("aspSignAnchorRequirement")}</div>
         )}
 
         {!isUnderground && acquiringGps && (
@@ -274,9 +316,11 @@ export function CameraCaptureModal({
             )}
           </div>
 
-          {isUnderground && (
+          {requiresAnchorShot && (
             <div className="sl-step-box">
-              <div className="sl-step-title">{t("stepAnchor")}</div>
+              <div className="sl-step-title">
+                {isAspSign ? t("stepAnchorSign") : t("stepAnchor")}
+              </div>
               <button
                 type="button"
                 className="sl-btn sl-btn-primary"
@@ -284,7 +328,11 @@ export function CameraCaptureModal({
                 onClick={() => captureVideoFrame("anchor")}
                 data-testid="shutter-anchor-btn"
               >
-                {anchorShot ? t("retake") : t("shutterAnchor")}
+                {anchorShot
+                  ? t("retake")
+                  : isAspSign
+                    ? t("shutterAnchorSign")
+                    : t("shutterAnchor")}
               </button>
               {anchorShot && (
                 <div className="sl-meta-tag" data-testid="anchor-webp-ready">
@@ -396,6 +444,95 @@ export function CameraCaptureModal({
               >
                 {t("entranceClosed")}
               </button>
+            </div>
+          )}
+
+          {isAspSign && (
+            <div className="sl-claim-controls">
+              <div className="sl-btn-group">
+                {(
+                  [
+                    ["missing_sign", "aspSignMissing"],
+                    ["twisted_arrow", "aspSignTwisted"],
+                    ["obscured_unreadable", "aspSignObscured"],
+                    ["conflicting_signs", "aspSignConflicting"],
+                    ["temp_paper_override", "aspSignTempPaper"],
+                    ["matches_dot", "aspSignMatchesDot"]
+                  ] as const
+                ).map(([val, key]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`sl-btn sl-btn-compact ${aspDiscrepancy === val ? "sl-btn-active" : ""}`}
+                    onClick={() => setAspDiscrepancy(val)}
+                    data-testid={`asp-sign-claim-${val}`}
+                  >
+                    {t(key)}
+                  </button>
+                ))}
+              </div>
+              <label className="sl-field">
+                <span>{t("aspSignNoteLabel")}</span>
+                <input
+                  type="text"
+                  maxLength={160}
+                  className="sl-input"
+                  value={aspSignNote}
+                  onChange={(e) => setAspSignNote(e.target.value)}
+                  placeholder={t("aspSignNotePlaceholder")}
+                  data-testid="asp-sign-note-input"
+                />
+              </label>
+            </div>
+          )}
+
+          {isAspBlockface && (
+            <div className="sl-claim-controls">
+              <div className="sl-btn-group">
+                <button
+                  type="button"
+                  className={`sl-btn sl-btn-compact ${aspMode === "broom_sighting" ? "sl-btn-active" : ""}`}
+                  onClick={() => setAspMode("broom_sighting")}
+                  data-testid="asp-mode-sighting-btn"
+                >
+                  {t("aspModeSighting")}
+                </button>
+                <button
+                  type="button"
+                  className={`sl-btn sl-btn-compact ${aspMode === "curb_audit" ? "sl-btn-active" : ""}`}
+                  onClick={() => setAspMode("curb_audit")}
+                  data-testid="asp-mode-audit-btn"
+                >
+                  {t("aspModeAudit")}
+                </button>
+              </div>
+              {aspMode === "broom_sighting" ? (
+                <div className="sl-meta-tag">{t("aspVerdictBroomSpotted")}</div>
+              ) : (
+                <div className="sl-btn-group">
+                  <button
+                    type="button"
+                    className={`sl-btn sl-btn-compact ${aspCurbVerdict === "swept_clean" ? "sl-btn-active" : ""}`}
+                    onClick={() => setAspCurbVerdict("swept_clean")}
+                  >
+                    {t("aspVerdictSweptClean")}
+                  </button>
+                  <button
+                    type="button"
+                    className={`sl-btn sl-btn-compact ${aspCurbVerdict === "center_lane_bypass" ? "sl-btn-active" : ""}`}
+                    onClick={() => setAspCurbVerdict("center_lane_bypass")}
+                  >
+                    {t("aspVerdictCenterBypass")}
+                  </button>
+                  <button
+                    type="button"
+                    className={`sl-btn sl-btn-compact ${aspCurbVerdict === "ghost_no_show" ? "sl-btn-active" : ""}`}
+                    onClick={() => setAspCurbVerdict("ghost_no_show")}
+                  >
+                    {t("aspVerdictGhostNoShow")}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

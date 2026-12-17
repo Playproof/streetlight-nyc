@@ -43,7 +43,7 @@ def post_presign_submission(
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT asset_id, socrata_uid, external_key, structure_type FROM canonical_assets WHERE asset_id = %(aid)s",
+                "SELECT asset_id, kind::text AS kind, socrata_uid, external_key, structure_type FROM canonical_assets WHERE asset_id = %(aid)s",
                 {"aid": req.asset_id},
             )
             asset = cur.fetchone()
@@ -59,7 +59,11 @@ def post_presign_submission(
     r2 = get_r2_service()
     upload_url = r2.presign_staging_put(staging_key, expires_in=600)
 
-    needs_anchor = req.needs_anchor_photo or (asset.get("structure_type") == "Subway")
+    needs_anchor = (
+        req.needs_anchor_photo
+        or (asset.get("structure_type") == "Subway")
+        or (asset.get("kind") == "asp_sign_pole")
+    )
     final_r2_anchor_key: str | None = None
     anchor_upload_url: str | None = None
     if needs_anchor:
@@ -86,30 +90,71 @@ def post_create_submission(
     r2 = get_r2_service()
     staging_primary = _staging_primary_key(user["user_id"], req.submission_id)
     staging_anchor = _staging_anchor_key(user["user_id"], req.submission_id) if req.r2_anchor_key else None
+    written_final_keys: list[str] = []
 
     try:
+        # 1. Read-only asset metadata fetch & schema validation BEFORE holding any DB write lock or pool slot
         with get_conn() as conn:
             with conn.cursor() as cur:
-                # Serialize concurrent submissions by the same user (prevents TOCTOU on velocity, phash & queue cap)
-                cur.execute(
-                    "SELECT user_id, trust_tier FROM users WHERE user_id = %(uid)s FOR UPDATE",
-                    {"uid": user["user_id"]},
-                )
-                locked_user = cur.fetchone()
-
                 cur.execute(
                     """
                     SELECT asset_id, kind::text AS kind, socrata_uid, external_key,
                            complex_id, station_id, structure_type, official_meta
                     FROM canonical_assets
                     WHERE asset_id = %(aid)s
-                    FOR SHARE
                     """,
                     {"aid": req.asset_id},
                 )
                 asset = cur.fetchone()
-                if asset is None:
-                    raise HTTPException(status_code=404, detail="Target canonical asset not found")
+        if asset is None:
+            raise HTTPException(status_code=404, detail="Target canonical asset not found")
+
+        expected_prefix = f"{asset['socrata_uid']}/{_safe_key_segment(asset['external_key'])}/{req.submission_id}"
+        if req.r2_object_key != f"{expected_prefix}.webp":
+            raise HTTPException(status_code=422, detail="r2_object_key does not match presigned submission path")
+        if req.r2_anchor_key and req.r2_anchor_key != f"{expected_prefix}_anchor.webp":
+            raise HTTPException(status_code=422, detail="r2_anchor_key does not match presigned submission path")
+
+        try:
+            normalized_claim = validate_claimed_state(asset["kind"], req.claimed_state)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422, detail=f"Invalid claimed_state for {asset['kind']}: {exc}"
+            ) from exc
+
+        # 2. Fetch raw uploads from staging & run ONNX face + license-plate PII scrubbing OUTSIDE any DB transaction
+        try:
+            raw_primary = r2.get_bounded_bytes(staging_primary)
+            scrubbed_primary = scrub_and_transcode_image(raw_primary)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        scrubbed_anchor = None
+        if req.r2_anchor_key and staging_anchor:
+            try:
+                raw_anchor = r2.get_bounded_bytes(staging_anchor)
+                scrubbed_anchor = scrub_and_transcode_image(raw_anchor)
+            except (FileNotFoundError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=422, detail=f"Invalid context anchor photo: {exc}"
+                ) from exc
+
+        # 3. Short atomic DB transaction: serialize user + same-asset dHash checks via advisory lock
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT user_id, trust_tier FROM users WHERE user_id = %(uid)s FOR UPDATE",
+                    {"uid": user["user_id"]},
+                )
+                locked_user = cur.fetchone()
+                if locked_user is None:
+                    raise HTTPException(status_code=401, detail="User account not found")
+
+                # Serialize cross-user same-asset dHash duplicate checks without blocking unrelated assets
+                cur.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext(%(aid_str)s))",
+                    {"aid_str": str(req.asset_id)},
+                )
 
                 cur.execute(
                     "SELECT 1 FROM submissions WHERE submission_id = %(sid)s",
@@ -133,106 +178,90 @@ def post_create_submission(
                             detail="Maximum pending unverified submissions reached for Tier 1 account",
                         )
 
-            expected_prefix = f"{asset['socrata_uid']}/{_safe_key_segment(asset['external_key'])}/{req.submission_id}"
-            if req.r2_object_key != f"{expected_prefix}.webp":
-                raise HTTPException(status_code=422, detail="r2_object_key does not match presigned submission path")
-            if req.r2_anchor_key and req.r2_anchor_key != f"{expected_prefix}_anchor.webp":
-                raise HTTPException(status_code=422, detail="r2_anchor_key does not match presigned submission path")
-
-            try:
-                normalized_claim = validate_claimed_state(asset["kind"], req.claimed_state)
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=422, detail=f"Invalid claimed_state for {asset['kind']}: {exc}"
-                ) from exc
-
-            # Pull bounded raw upload from write-once staging/* key, scrub PII (YuNet faces + EXIF), and write to immutable final key
-            try:
-                raw_primary = r2.get_bounded_bytes(staging_primary)
-                scrubbed_primary = scrub_and_transcode_image(raw_primary)
-                r2.put_scrubbed_webp(req.r2_object_key, scrubbed_primary.webp_bytes)
-            except FileNotFoundError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-            anchor_faces = 0
-            if req.r2_anchor_key and staging_anchor:
-                try:
-                    raw_anchor = r2.get_bounded_bytes(staging_anchor)
-                    scrubbed_anchor = scrub_and_transcode_image(raw_anchor)
-                    r2.put_scrubbed_webp(req.r2_anchor_key, scrubbed_anchor.webp_bytes)
-                    anchor_faces = scrubbed_anchor.faces_blurred
-                except (FileNotFoundError, ValueError) as exc:
-                    raise HTTPException(
-                        status_code=422, detail=f"Invalid station signage anchor photo: {exc}"
-                    ) from exc
-
             verdict = evaluate_submission(
                 conn=conn,
                 user_id=user["user_id"],
                 asset=asset,
                 req=req,
                 phash_64=scrubbed_primary.phash_64,
+                anchor_phash_64=scrubbed_anchor.phash_64 if scrubbed_anchor else None,
                 faces_blurred=scrubbed_primary.faces_blurred,
-                anchor_faces_blurred=anchor_faces,
+                anchor_faces_blurred=scrubbed_anchor.faces_blurred if scrubbed_anchor else 0,
+                plates_blurred=scrubbed_primary.plates_blurred,
+                anchor_plates_blurred=scrubbed_anchor.plates_blurred if scrubbed_anchor else 0,
             )
 
             escrow_pts = settings.base_capture_points if verdict.passed else 0
             has_coords = req.lat is not None and req.lon is not None
 
-            with conn.cursor() as cur:
-                cur.execute(
-                    f"""
-                    INSERT INTO submissions (
-                      submission_id, asset_id, user_id, r2_object_key, r2_anchor_key,
-                      phash_64, capture_source, captured_at, capture_geom, gps_accuracy_m,
-                      entrance_anchor_id, anchor_age_sec, claimed_state, spoof_signals,
-                      auto_trust_score, status, escrow_points, resolved_at
-                    )
-                    VALUES (
-                      %(sid)s, %(aid)s, %(uid)s, %(r2k)s, %(r2ak)s,
-                      %(phash)s, 'in_app_camera', %(cat)s,
-                      {"ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography" if has_coords else "NULL"},
-                      %(acc)s, %(eid)s, %(aage)s, %(claim)s, %(signals)s,
-                      %(trust)s, %(status)s::submission_status, %(escrow)s,
-                      {"NULL" if verdict.passed else "now()"}
-                    )
-                    """,
-                    {
-                        "sid": req.submission_id,
-                        "aid": req.asset_id,
-                        "uid": user["user_id"],
-                        "r2k": req.r2_object_key,
-                        "r2ak": req.r2_anchor_key,
-                        "phash": scrubbed_primary.phash_64,
-                        "cat": req.captured_at,
-                        "lon": req.lon,
-                        "lat": req.lat,
-                        "acc": req.gps_accuracy_m,
-                        "eid": req.entrance_anchor_id,
-                        "aage": verdict.resolved_anchor_age_sec,
-                        "claim": Jsonb(normalized_claim),
-                        "signals": Jsonb(verdict.spoof_signals),
-                        "trust": verdict.auto_trust_score,
-                        "status": verdict.status,
-                        "escrow": escrow_pts,
-                    },
-                )
-                if escrow_pts > 0:
+            # Only write scrubbed WebP bytes to final S3 keys when anti-fraud passes
+            if verdict.passed:
+                r2.put_scrubbed_webp(req.r2_object_key, scrubbed_primary.webp_bytes)
+                written_final_keys.append(req.r2_object_key)
+                if req.r2_anchor_key and scrubbed_anchor is not None:
+                    r2.put_scrubbed_webp(req.r2_anchor_key, scrubbed_anchor.webp_bytes)
+                    written_final_keys.append(req.r2_anchor_key)
+
+            try:
+                with conn.cursor() as cur:
                     cur.execute(
-                        """
-                        UPDATE users
-                        SET points_pending = points_pending + %(pts)s, updated_at = now()
-                        WHERE user_id = %(uid)s
+                        f"""
+                        INSERT INTO submissions (
+                          submission_id, asset_id, user_id, r2_object_key, r2_anchor_key,
+                          phash_64, anchor_phash_64, primary_sha256, anchor_sha256,
+                          capture_source, captured_at, capture_geom, gps_accuracy_m,
+                          entrance_anchor_id, anchor_age_sec, claimed_state, spoof_signals,
+                          auto_trust_score, status, escrow_points, resolved_at
+                        )
+                        VALUES (
+                          %(sid)s, %(aid)s, %(uid)s, %(r2k)s, %(r2ak)s,
+                          %(phash)s, %(aphash)s, %(psha)s, %(asha)s,
+                          'in_app_camera', %(cat)s,
+                          {"ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography" if has_coords else "NULL"},
+                          %(acc)s, %(eid)s, %(aage)s, %(claim)s, %(signals)s,
+                          %(trust)s, %(status)s::submission_status, %(escrow)s,
+                          {"NULL" if verdict.passed else "now()"}
+                        )
                         """,
-                        {"pts": escrow_pts, "uid": user["user_id"]},
+                        {
+                            "sid": req.submission_id,
+                            "aid": req.asset_id,
+                            "uid": user["user_id"],
+                            "r2k": req.r2_object_key,
+                            "r2ak": req.r2_anchor_key,
+                            "phash": scrubbed_primary.phash_64,
+                            "aphash": scrubbed_anchor.phash_64 if scrubbed_anchor else None,
+                            "psha": scrubbed_primary.webp_sha256,
+                            "asha": scrubbed_anchor.webp_sha256 if scrubbed_anchor else None,
+                            "cat": req.captured_at,
+                            "lon": req.lon,
+                            "lat": req.lat,
+                            "acc": req.gps_accuracy_m,
+                            "eid": req.entrance_anchor_id,
+                            "aage": verdict.resolved_anchor_age_sec,
+                            "claim": Jsonb(normalized_claim),
+                            "signals": Jsonb(verdict.spoof_signals),
+                            "trust": verdict.auto_trust_score,
+                            "status": verdict.status,
+                            "escrow": escrow_pts,
+                        },
                     )
-                else:
-                    # Clean up scrubbed objects for auto_rejected submissions so unverified bytes aren't retained
-                    r2.delete_object_quietly(req.r2_object_key)
-                    r2.delete_object_quietly(req.r2_anchor_key)
-            conn.commit()
+                    if escrow_pts > 0:
+                        cur.execute(
+                            """
+                            UPDATE users
+                            SET points_pending = points_pending + %(pts)s, updated_at = now()
+                            WHERE user_id = %(uid)s
+                            """,
+                            {"pts": escrow_pts, "uid": user["user_id"]},
+                        )
+                conn.commit()
+                written_final_keys.clear()
+            except Exception:
+                conn.rollback()
+                for fk in written_final_keys:
+                    r2.delete_object_quietly(fk)
+                raise
     finally:
         # Always purge raw staging objects regardless of pass/fail
         r2.delete_object_quietly(staging_primary)

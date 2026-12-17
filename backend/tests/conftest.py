@@ -12,12 +12,14 @@ os.environ.setdefault("ENV", "test")
 os.environ.setdefault("ALLOW_DEV_MAGIC_TOKEN", "true")
 os.environ.setdefault("DATABASE_URL", "postgresql://streetlight:streetlight@127.0.0.1:5432/streetlight")
 os.environ.setdefault("MTA_OUTAGE_FEED_URL", "fixture")
+os.environ.setdefault("SWEEP_NYC_FEED_URL", "fixture")
 os.environ.setdefault("S3_ENDPOINT_URL", "http://127.0.0.1:9000")
 os.environ.setdefault("S3_PRESIGN_PUBLIC_ENDPOINT", "http://127.0.0.1:9000")
 
 from app.config import get_settings
 from app.db import run_migrations
 from app.services.r2 import get_r2_service
+from etl.sync_asp import run_asp_sync
 from etl.sync_socrata import run_sync
 
 
@@ -48,6 +50,7 @@ def bootstrap_db_and_bucket() -> None:
     run_migrations(settings.database_url)
     get_r2_service().ensure_private_bucket()
     run_sync(settings.database_url, use_fixture=True)
+    run_asp_sync(settings.database_url, use_fixture=True)
 
 
 @pytest.fixture()

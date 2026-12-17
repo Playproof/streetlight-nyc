@@ -78,7 +78,23 @@ switch ($Command) {
       if ([string]::IsNullOrWhiteSpace($run1) -or ($run1 -ne $run2)) {
         throw "Gate 1 FAILED: Socrata ETL output mismatch or empty!"
       }
-      Write-Host "GATE 1 PASSED: Identical canonical_assets counts across repeated runs."
+
+      Write-Host "--- Gate 1 ASP Run #1 (Fixture Sync) ---"
+      $asp1Lines = & $PyExe -m etl.sync_asp --fixture
+      Assert-LastExit "sync_asp run #1"
+      $asp1 = ($asp1Lines | Out-String).Trim()
+      Write-Host $asp1
+
+      Write-Host "--- Gate 1 ASP Run #2 (Idempotency Check) ---"
+      $asp2Lines = & $PyExe -m etl.sync_asp --fixture
+      Assert-LastExit "sync_asp run #2"
+      $asp2 = ($asp2Lines | Out-String).Trim()
+      Write-Host $asp2
+
+      if ([string]::IsNullOrWhiteSpace($asp1) -or ($asp1 -ne $asp2)) {
+        throw "Gate 1 FAILED: ASP ETL output mismatch or empty!"
+      }
+      Write-Host "GATE 1 PASSED: Identical Transit & ASP canonical_assets counts across repeated runs."
     } finally {
       Pop-Location
     }
@@ -89,6 +105,7 @@ switch ($Command) {
     $env:ALLOW_DEV_MAGIC_TOKEN = "true"
     $env:DATABASE_URL = "postgresql://streetlight:streetlight@127.0.0.1:5432/streetlight"
     $env:MTA_OUTAGE_FEED_URL = "fixture"
+    $env:SWEEP_NYC_FEED_URL = "fixture"
     $env:S3_ENDPOINT_URL = "http://127.0.0.1:9000"
     $env:S3_PRESIGN_PUBLIC_ENDPOINT = "http://127.0.0.1:9000"
     Push-Location (Join-Path $RepoRoot "backend")
@@ -104,7 +121,8 @@ switch ($Command) {
     $env:ENV = "development"
     $env:ALLOW_DEV_MAGIC_TOKEN = "true"
     $env:DATABASE_URL = "postgresql://streetlight:streetlight@127.0.0.1:5432/streetlight"
-    & $PyExe -c "import sys, psycopg; sys.path.insert(0, r'$RepoRoot\backend'); from app.db import run_migrations; from etl.sync_socrata import run_sync; run_migrations(); run_sync(r'postgresql://streetlight:streetlight@127.0.0.1:5432/streetlight', use_fixture=True); conn = psycopg.connect(r'postgresql://streetlight:streetlight@127.0.0.1:5432/streetlight'); conn.execute('TRUNCATE asset_state_history, verification_votes, review_assignments, submissions, auth_magic_tokens, auth_webauthn_challenges, users RESTART IDENTITY CASCADE; UPDATE canonical_assets SET verified_state = jsonb_build_object(), last_verified_at = NULL;'); conn.commit(); conn.close()"
+    $env:SWEEP_NYC_FEED_URL = "fixture"
+    & $PyExe -c "import sys, psycopg; sys.path.insert(0, r'$RepoRoot\backend'); from app.db import run_migrations; from etl.sync_socrata import run_sync; from etl.sync_asp import run_asp_sync; run_migrations(); run_sync(r'postgresql://streetlight:streetlight@127.0.0.1:5432/streetlight', use_fixture=True); run_asp_sync(r'postgresql://streetlight:streetlight@127.0.0.1:5432/streetlight', use_fixture=True); conn = psycopg.connect(r'postgresql://streetlight:streetlight@127.0.0.1:5432/streetlight'); conn.execute('TRUNCATE asset_state_history, verification_votes, review_assignments, submissions, auth_magic_tokens, auth_webauthn_challenges, users RESTART IDENTITY CASCADE; UPDATE canonical_assets SET verified_state = jsonb_build_object(), last_verified_at = NULL;'); conn.commit(); conn.close()"
     Assert-LastExit "gate3 db fixture reset"
     Push-Location (Join-Path $RepoRoot "web")
     try {

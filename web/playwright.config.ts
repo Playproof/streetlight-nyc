@@ -40,6 +40,7 @@ export default defineConfig({
         ALLOW_DEV_MAGIC_TOKEN: "true",
         DATABASE_URL: "postgresql://streetlight:streetlight@127.0.0.1:5432/streetlight",
         MTA_OUTAGE_FEED_URL: "fixture",
+        SWEEP_NYC_FEED_URL: "fixture",
         S3_ENDPOINT_URL: "http://127.0.0.1:9000",
         S3_PRESIGN_PUBLIC_ENDPOINT: "http://127.0.0.1:9000",
         S3_PUBLIC_URL: "http://localhost:8000/api/v1/media/verified"

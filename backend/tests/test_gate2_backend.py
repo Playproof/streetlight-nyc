@@ -383,6 +383,19 @@ def test_underground_breadcrumb_600s_boundary_and_dhash_dedup(clean_dynamic_tabl
         assert sub_el.json()["spoof_signals"]["verification_mode"] == "street_elevator_gps"
 
 
+def _assign_review(voter_id: str, submission_id: str, served_ago_sec: int = 3) -> None:
+    with psycopg.connect(get_settings().database_url) as conn:
+        conn.execute(
+            """
+            INSERT INTO review_assignments (voter_id, submission_id, served_at)
+            VALUES (%(vid)s, %(sid)s, now() - (%(ago)s || ' seconds')::interval)
+            ON CONFLICT (voter_id, submission_id) DO UPDATE SET served_at = EXCLUDED.served_at
+            """,
+            {"vid": voter_id, "sid": submission_id, "ago": served_ago_sec},
+        )
+        conn.commit()
+
+
 def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) -> None:
     union_sq_el = _get_asset_by_key("equip:EL217")  # MTA fixture says is_out=False (upcoming only)
     astoria_nb = _get_asset_by_key("station:1:northbound")
@@ -439,6 +452,7 @@ def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) 
             return ps["submission_id"], ps["upload_url"]
 
         # --- Case A: Unproven submitter (0 accepted_captures) requires 3 distinct confirmations even after earning +2 review pts ---
+        _assign_review(submitter["user_id"], canary_ids[0])
         client.post(
             f"/api/v1/review/{canary_ids[0]}/vote",
             headers=sub_h,
@@ -450,11 +464,20 @@ def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) 
             union_sq_el, seed=401, claim={"operational_status": "out_of_service"}, ts_offset_min=180
         )
 
+        # Unassigned direct vote MUST be rejected (403) — closes Sybil queue/canary bypass (C1)
+        unassigned = client.post(
+            f"/api/v1/review/{sid_verify}/vote",
+            headers={"Authorization": f"Bearer {voters[0][1]}"},
+            json={"verdict": "confirm", "response_ms": 1800},
+        )
+        assert unassigned.status_code == 403
+
         # Unverified media & canary media must NOT be publicly accessible
         assert client.get(f"/api/v1/media/verified/{sid_verify}").status_code == 404
         assert client.get(f"/api/v1/media/verified/{canary_ids[0]}").status_code == 404
 
         # Vote 1 (Steward 1.50) + Vote 2 (Trusted 1.00) = 2.50 weight, ONLY 2 voters -> stays pending because accepted_captures == 0!
+        _assign_review(voters[0][0]["user_id"], sid_verify)
         v1 = client.post(
             f"/api/v1/review/{sid_verify}/vote",
             headers={"Authorization": f"Bearer {voters[0][1]}"},
@@ -462,6 +485,7 @@ def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) 
         ).json()
         assert v1["submission_status"] == "pending_peer_review"
 
+        _assign_review(voters[1][0]["user_id"], sid_verify)
         v2 = client.post(
             f"/api/v1/review/{sid_verify}/vote",
             headers={"Authorization": f"Bearer {voters[1][1]}"},
@@ -470,6 +494,7 @@ def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) 
         assert v2["submission_status"] == "pending_peer_review"
 
         # Vote 3 (Tier-1 0.75) brings distinct voters to 3 (weight 3.25 >= 2.50) -> VERIFIED + 2x delta payout (20 pts)!
+        _assign_review(voters[2][0]["user_id"], sid_verify)
         v3 = client.post(
             f"/api/v1/review/{sid_verify}/vote",
             headers={"Authorization": f"Bearer {voters[2][1]}"},
@@ -496,11 +521,13 @@ def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) 
             claim={"barrier_present": True, "barrier_type": "yellow_steel_guard", "condition": "intact"},
             ts_offset_min=120,
         )
+        _assign_review(voters[0][0]["user_id"], sid_est)
         client.post(
             f"/api/v1/review/{sid_est}/vote",
             headers={"Authorization": f"Bearer {voters[0][1]}"},
             json={"verdict": "confirm", "response_ms": 1700},
         )
+        _assign_review(voters[1][0]["user_id"], sid_est)
         v_est2 = client.post(
             f"/api/v1/review/{sid_est}/vote",
             headers={"Authorization": f"Bearer {voters[1][1]}"},
@@ -513,6 +540,7 @@ def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) 
             astoria_sb, seed=403, claim={"barrier_present": False}, ts_offset_min=90
         )
         for idx in (0, 1):  # 1.50 + 1.00 = 2.50 >= 2.00 reject
+            _assign_review(voters[idx][0]["user_id"], sid_rej)
             r_rej = client.post(
                 f"/api/v1/review/{sid_rej}/vote",
                 headers={"Authorization": f"Bearer {voters[idx][1]}"},
@@ -535,16 +563,19 @@ def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) 
         sid_split, _ = create_surface_submission(
             great_kills, seed=404, claim={"barrier_present": False}, ts_offset_min=30
         )
+        _assign_review(voter_extra["user_id"], sid_split)
         client.post(
             f"/api/v1/review/{sid_split}/vote",
             headers={"Authorization": f"Bearer {voter_extra_tok}"},  # +1.50 confirm
             json={"verdict": "confirm", "response_ms": 1400},
         )
+        _assign_review(voters[2][0]["user_id"], sid_split)
         client.post(
             f"/api/v1/review/{sid_split}/vote",
             headers={"Authorization": f"Bearer {voters[2][1]}"},  # +0.75 reject
             json={"verdict": "reject_wrong_state", "response_ms": 1400},
         )
+        _assign_review(voters[3][0]["user_id"], sid_split)
         r_split = client.post(
             f"/api/v1/review/{sid_split}/vote",
             headers={"Authorization": f"Bearer {voters[3][1]}"},  # +0.75 reject => 1.50 vs 1.50
@@ -553,6 +584,7 @@ def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) 
         assert r_split["submission_status"] == "disputed"
 
         # --- Case D: Fast-tap (< 600ms) & failed canary (< 80%) shadow-throttle vote_weight -> 0.10 ---
+        _assign_review(voters[4][0]["user_id"], canary_ids[0])
         r_fast = client.post(
             f"/api/v1/review/{canary_ids[0]}/vote",
             headers={"Authorization": f"Bearer {voters[4][1]}"},
@@ -561,6 +593,7 @@ def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) 
         assert r_fast["voter_vote_weight"] == 0.10
         assert r_fast["weight_applied"] == 0.10
 
+        _assign_review(voters[5][0]["user_id"], canary_ids[0])
         r_bad_canary = client.post(
             f"/api/v1/review/{canary_ids[0]}/vote",  # expected = 'confirm'
             headers={"Authorization": f"Bearer {voters[5][1]}"},
@@ -572,6 +605,7 @@ def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) 
         sid_pii, _ = create_surface_submission(
             astoria_sb, seed=405, claim={"barrier_present": True}, ts_offset_min=5
         )
+        _assign_review(voters[4][0]["user_id"], sid_pii)
         r_bot_pii = client.post(
             f"/api/v1/review/{sid_pii}/vote",
             headers={"Authorization": f"Bearer {voters[4][1]}"},  # shadowbanned 0.10 bot!
@@ -579,6 +613,7 @@ def test_consensus_state_machine_canaries_pii_and_geojson(clean_dynamic_tables) 
         ).json()
         assert r_bot_pii["submission_status"] == "pending_peer_review"
 
+        _assign_review(voters[2][0]["user_id"], sid_pii)
         r_pii = client.post(
             f"/api/v1/review/{sid_pii}/vote",
             headers={"Authorization": f"Bearer {voters[2][1]}"},  # legitimate 0.75 reviewer

@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     mta_outage_feed_url: str = (
         "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fnyct_ene.json"
     )
+    sweep_nyc_feed_url: str = (
+        "https://data.cityofnewyork.us/resource/c23c-uwsm.json"
+    )
+    nyc311_api_key: str | None = None
 
     s3_endpoint_url: str = "http://127.0.0.1:9000"
     s3_presign_public_endpoint: str = "http://127.0.0.1:9000"
@@ -48,6 +52,8 @@ class Settings(BaseSettings):
     surface_geofence_m: float = 40.0
     surface_platform_geofence_m: float = 120.0
     entrance_breadcrumb_geofence_m: float = 50.0
+    asp_sign_geofence_m: float = 25.0
+    asp_blockface_geofence_m: float = 45.0
     max_gps_accuracy_m: float = 25.0
     max_velocity_mps: float = 45.0
     max_anchor_age_sec: int = 600

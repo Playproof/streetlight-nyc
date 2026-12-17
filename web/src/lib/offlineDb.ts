@@ -1,5 +1,5 @@
 import Dexie, { type Table } from "dexie";
-import type { NearbyAsset } from "./types";
+import type { AspCalendarDay, NearbyAsset } from "./types";
 
 export interface ActiveBreadcrumb {
   id: "active";
@@ -33,6 +33,7 @@ class StreetlightOfflineDB extends Dexie {
   cachedAssets!: Table<NearbyAsset, string>;
   breadcrumbs!: Table<ActiveBreadcrumb, string>;
   outbox!: Table<OutboxSubmission, number>;
+  aspCalendar!: Table<AspCalendarDay, string>;
 
   constructor() {
     super("StreetlightNycOfflineDB");
@@ -40,6 +41,12 @@ class StreetlightOfflineDB extends Dexie {
       cachedAssets: "asset_id, kind, complex_id, station_id",
       breadcrumbs: "id",
       outbox: "++local_id, asset_id, sync_status, captured_at"
+    });
+    this.version(2).stores({
+      cachedAssets: "asset_id, kind, complex_id, station_id",
+      breadcrumbs: "id",
+      outbox: "++local_id, asset_id, sync_status, captured_at",
+      aspCalendar: "date"
     });
   }
 }
