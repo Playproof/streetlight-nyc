@@ -34,7 +34,7 @@ const BLOCKFACE_SOURCE_ID = "sl-asp-blockfaces";
 const BLOCKFACE_CASING_ID = "sl-asp-blockfaces-casing";
 const BLOCKFACE_LAYER_ID = "sl-asp-blockfaces-line";
 
-const STYLE_LIGHT = "https://tiles.openfreemap.org/styles/liberty";
+const STYLE_LIGHT = "https://tiles.openfreemap.org/styles/bright";
 const STYLE_DARK = "https://tiles.openfreemap.org/styles/dark";
 
 function offlineStyleFor(theme: "light" | "dark"): maplibregl.StyleSpecification {

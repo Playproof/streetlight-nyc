@@ -195,7 +195,11 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
       setGpsCoords(fix);
       if (isInsideNyc(fix.lat, fix.lon)) {
         setOutsideNycBanner(false);
-        setCenter({ lat: fix.lat, lon: fix.lon });
+        setCenter((prev) =>
+          Math.abs(prev.lat - fix.lat) < 0.00005 && Math.abs(prev.lon - fix.lon) < 0.00005
+            ? prev
+            : { lat: fix.lat, lon: fix.lon }
+        );
       } else {
         setOutsideNycBanner(true);
       }
@@ -606,7 +610,12 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
           <nav className="grid grid-cols-3 gap-1 p-1.5 border-b border-sl-border bg-sl-surface-alt shrink-0">
             <button
               type="button"
-              onClick={() => setActiveTab("map")}
+              onClick={() => {
+                if (activeTab !== "map") {
+                  loadAssets(center.lat, center.lon);
+                }
+                setActiveTab("map");
+              }}
               className={`h-8 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition ${
                 activeTab === "map"
                   ? "bg-sl-surface text-sl-ink border border-sl-border shadow-sm"
@@ -695,7 +704,6 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
                 defaultModule={isAsp ? "asp" : "all"}
                 onVoteRecorded={() => {
                   refreshUser();
-                  loadAssets(center.lat, center.lon);
                 }}
               />
             )}

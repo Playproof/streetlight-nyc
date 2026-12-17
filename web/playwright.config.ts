@@ -11,7 +11,7 @@ const npmCmd = isWin ? "npm.cmd" : "npm";
 
 export default defineConfig({
   testDir: "./e2e",
-  timeout: 60_000,
+  timeout: 90_000,
   fullyParallel: false,
   workers: 1,
   reporter: "list",

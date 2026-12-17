@@ -37,8 +37,8 @@ streetlight-nyc/
     └── e2e/                   # Cross-platform Playwright Gate 3 E2E tests
 ```
 
-1. **Repository & Environment Isolation:** Keep all `Streetlight.nyc` services, databases, and feature branches strictly scoped to this repository. Never mutate unrelated sibling repositories. Support both **Linux/macOS Docker Compose** (`docker compose up -d db minio minio-init`) and Windows/WSL2 (`scripts/dev.ps1`).
-2. **Zero Paid Map Keys & True Color Maps:** Use **MapLibre GL JS** with **OpenFreeMap** vector tiles (`liberty` in Daylight mode, `dark` in Night Streetlight mode) and offline-safe inline style fallback. **Never** apply CSS `grayscale(1)` filters to the map canvas—curb colors and pins must stay vivid and legible. Offset dual-side `asp_blockface` lines by segment bearing and `side_of_street` so opposite curbs never overlap.
+1. **Repository & Environment Isolation:** Keep all `Streetlight.nyc` services, databases, and feature branches strictly scoped to this repository. Never mutate unrelated sibling repositories. Support both **Linux/macOS Docker Compose** (`docker compose up -d db minio`) and Windows/WSL2 (`scripts/dev.ps1`).
+2. **Zero Paid Map Keys & True Color Maps:** Use **MapLibre GL JS** with **OpenFreeMap** vector tiles (`bright` in Daylight mode, `dark` in Night Streetlight mode) and offline-safe inline style fallback. **Never** apply CSS `grayscale(1)` filters to the map canvas—curb colors and pins must stay vivid and legible. Offset dual-side `asp_blockface` lines by segment bearing and `side_of_street` so opposite curbs never overlap.
 3. **Evolved NYC Street Signage Design System:**
    - **Daylight Street Sign (`data-theme="light"`):** `#FAFAF9` surface, `#FFFFFF` card, `#111318` ink, `#525866` muted, `#E4E4E7` hairline borders.
    - **Night Streetlight (`data-theme="dark"`):** `#0E1116` surface, `#161B22` card, `#F4F4F5` ink, `#9CA3AF` muted, `#272D38` borders.
@@ -58,7 +58,7 @@ streetlight-nyc/
 ## 2. Verification Gates
 
 - **Gate 1 (Infrastructure, Schema & Idempotent Socrata ETL):**
-  - PostgreSQL 16 + PostGIS and MinIO boot cleanly (`docker compose up -d db minio minio-init` or `./scripts/dev.ps1 up`).
+  - PostgreSQL 16 + PostGIS and MinIO boot cleanly (`docker compose up -d db minio` or `./scripts/dev.ps1 up`).
   - `python -m etl.sync_socrata --fixture` and `python -m etl.sync_asp --fixture` each run twice and produce identical row counts in `canonical_assets` with normalized boroughs, non-null geometries, `EPSG:2263 -> 4326` sign projection, and CSCL `MultiLineString` blockfaces (`pytest tests/test_gate1_etl.py`).
 - **Gate 2 (Backend API, PII/ALPR Scrubbing, Anti-Fraud & Consensus — `pytest`):**
   - Transit + ASP geofence pass/fail (`40m` entrances/elevators, `120m` surface platforms, `25m` ASP sign poles, `45m` ASP blockfaces), ASP time-fence validation, `> 45 m/s` bidirectional impossible-travel rejection, underground breadcrumb pass/fail (`anchor_age_sec <= 600`), and 64-bit dHash (`Hamming <= 5`) primary + anchor duplicate blocking.
