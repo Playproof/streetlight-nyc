@@ -1,5 +1,8 @@
 import { StreetlightApp } from "@/components/StreetlightApp";
 
+export const dynamic = "force-dynamic";
+
 export default function LocaleHomePage() {
-  return <StreetlightApp />;
+  const donateUrl = process.env.DONATE_URL || process.env.NEXT_PUBLIC_DONATE_URL || "";
+  return <StreetlightApp donateUrl={donateUrl} />;
 }

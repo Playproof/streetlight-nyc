@@ -71,6 +71,11 @@ test.describe("Gate 3 — Streetlight.nyc Bilingual Offline-First PWA E2E", () =
     await page.getByTestId("nyc-search-input").click();
     await expect(page.getByTestId("nyc-search-results")).toBeVisible();
 
+    await page.getByTestId("donate-fab-desktop").click();
+    await expect(page.getByTestId("support-modal")).toBeVisible();
+    await page.getByTestId("support-modal").getByRole("button").first().click();
+    await expect(page.getByTestId("support-modal")).toBeHidden();
+
     expect(consoleErrors).toEqual([]);
   });
 

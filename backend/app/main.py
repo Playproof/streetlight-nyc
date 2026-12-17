@@ -19,7 +19,8 @@ logger = logging.getLogger("streetlight.api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
-    run_migrations(settings.database_url)
+    if not settings.skip_startup_migrations:
+        run_migrations(settings.database_url)
     init_pool(settings.database_url)
     try:
         r2 = get_r2_service()

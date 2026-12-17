@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     allow_dev_magic_token: bool = False
 
     database_url: str = "postgresql://streetlight:streetlight@127.0.0.1:5432/streetlight"
+    skip_startup_migrations: bool = False
     socrata_app_token: str | None = None
     mta_outage_feed_url: str = (
         "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fnyct_ene.json"
@@ -39,12 +40,16 @@ class Settings(BaseSettings):
     )
     nyc311_api_key: str | None = None
 
+    storage_backend: str = "s3"
+    gcs_signing_service_account: str | None = None
+
     s3_endpoint_url: str = "http://127.0.0.1:9000"
     s3_presign_public_endpoint: str = "http://127.0.0.1:9000"
     s3_public_url: str = "http://localhost:8000/api/v1/media/verified"
     s3_access_key_id: str = "minioadmin"
     s3_secret_access_key: str = "minioadmin"
     s3_bucket_name: str = "streetlight-media"
+    s3_region: str = "us-east-1"
 
     jwt_secret: str = "dev_jwt_secret_streetlight_nyc_32bytes_min!"
     capture_token_secret: str = "dev_hmac_secret_streetlight_nyc_32bytes_min!"

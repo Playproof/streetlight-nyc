@@ -1,0 +1,12 @@
+.git/
+.env
+.env.*
+.firebaserc
+node_modules/
+.next/
+out/
+build/
+playwright-report/
+test-results/
+e2e/
+*.tsbuildinfo
