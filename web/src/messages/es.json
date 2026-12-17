@@ -297,5 +297,21 @@
     "verdictWrongStation": "Otra Ubicación",
     "verdictFlagPii": "Reportar PII",
     "lastVoteResult": "Voto registrado — estado del envío: {status} (peso {weight})"
+  },
+  "support": {
+    "fabLabel": "Apoyar a Streetlight",
+    "mobileBarLabel": "Apoyar a Streetlight.nyc",
+    "openCivicTag": "Gratis · Datos Abiertos",
+    "modalTitle": "Mantén Streetlight.nyc Gratis y Abierto",
+    "modalSubtitle": "Infraestructura cívica independiente de NYC — sin anuncios ni mapas de pago.",
+    "modalBody": "Cada aporte financia directamente el alojamiento en la nube, la base espacial PostGIS y las sincronizaciones diarias con datos abiertos de NYC DOT, MTA y DSNY para mantener pruebas gratuitas para todos.",
+    "pillOpenData": "Datos Abiertos CC BY 4.0",
+    "pillZeroAds": "Cero Anuncios",
+    "pillPrivacy": "Privacidad PII",
+    "ctaDonate": "Contribuir con Stripe",
+    "ctaPending": "El enlace de aportes estará activo muy pronto — vuelve pronto o apoya el proyecto en GitHub.",
+    "ctaGithub": "Ver Repositorio Abierto",
+    "disclaimer": "Aporte voluntario para un proyecto cívico independiente bajo licencia Apache-2.0 (no es una donación benéfica deducible de impuestos 501(c)(3)).",
+    "closeBtn": "Cerrar"
   }
 }

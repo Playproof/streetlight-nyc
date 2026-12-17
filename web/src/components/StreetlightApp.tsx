@@ -36,6 +36,7 @@ import { HeaderBar } from "./HeaderBar";
 import { MapCanvas } from "./MapCanvas";
 import { OnboardingInlineBanner, OnboardingModal } from "./OnboardingModal";
 import { OutboxPanel } from "./OutboxPanel";
+import { SupportControl } from "./SupportControl";
 import { SwipeQueuePanel } from "./SwipeQueuePanel";
 import { TicketShieldModal } from "./TicketShieldModal";
 
@@ -67,9 +68,13 @@ function bufToB64Url(buf: ArrayBuffer): string {
 
 interface StreetlightAppProps {
   suiteApp?: SuiteApp;
+  donateUrl?: string;
 }
 
-export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
+export function StreetlightApp({
+  suiteApp = "transit",
+  donateUrl = ""
+}: StreetlightAppProps) {
   const locale = useLocale() as "en" | "es";
   const router = useRouter();
   const pathname = usePathname();
@@ -657,7 +662,7 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
           </nav>
 
           {/* Rail Content */}
-          <div className="flex-1 overflow-y-auto sl-scroll-thin p-3 space-y-2.5">
+          <div className="flex-1 overflow-y-auto sl-scroll-thin p-3 lg:pb-16 space-y-2.5">
             {activeTab === "map" && (
               <>
                 {showOnboardingInline && (
@@ -723,6 +728,8 @@ export function StreetlightApp({ suiteApp = "transit" }: StreetlightAppProps) {
           </div>
         </aside>
       </main>
+
+      <SupportControl donateUrl={donateUrl} />
 
       {showOnboardingModal && <OnboardingModal onClose={dismissOnboarding} />}
 

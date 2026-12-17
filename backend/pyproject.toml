@@ -23,6 +23,7 @@ dependencies = [
   "webauthn>=2.2.0",
   "python-multipart>=0.0.12",
   "tzdata>=2024.2",
+  "google-cloud-storage>=2.18.0",
 ]
 
 [project.optional-dependencies]

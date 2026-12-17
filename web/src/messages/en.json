@@ -297,5 +297,21 @@
     "verdictWrongStation": "Wrong Location",
     "verdictFlagPii": "Flag PII",
     "lastVoteResult": "Vote recorded — submission status: {status} (weight {weight})"
+  },
+  "support": {
+    "fabLabel": "Support Streetlight",
+    "mobileBarLabel": "Support Streetlight.nyc",
+    "openCivicTag": "Free · Open Data",
+    "modalTitle": "Keep Streetlight.nyc Free & Open",
+    "modalSubtitle": "Independent NYC civic infrastructure — zero ads, zero paid map paywalls.",
+    "modalBody": "Every contribution goes directly toward cloud hosting, PostGIS spatial storage, and daily NYC DOT / MTA / DSNY open-data syncs so riders and drivers always have free ground-truth proof.",
+    "pillOpenData": "CC BY 4.0 Open Data",
+    "pillZeroAds": "Zero Ads",
+    "pillPrivacy": "PII-Scrubbed",
+    "ctaDonate": "Contribute via Stripe",
+    "ctaPending": "Contribution checkout launching soon — check back shortly or star the open-source repo on GitHub.",
+    "ctaGithub": "View Open-Source Repo",
+    "disclaimer": "Voluntary support for an independent Apache-2.0 civic software project (not a 501(c)(3) tax-deductible charitable donation).",
+    "closeBtn": "Close"
   }
 }
