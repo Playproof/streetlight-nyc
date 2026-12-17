@@ -57,6 +57,20 @@ test.describe("Gate 3 — Streetlight.nyc Bilingual Offline-First PWA E2E", () =
     await page.getByTestId("locale-en-btn").click();
     await page.waitForURL("**/en");
     await expect(page.getByTestId("tab-map-btn")).toHaveText("Field Map");
+
+    // Verify new Evolved Signage HUD controls (3-step Onboarding, Legend, NYC Geosearch)
+    await page.getByTestId("open-onboarding-btn").click();
+    await expect(page.getByTestId("onboarding-modal")).toBeVisible();
+    await page.getByTestId("onboarding-start-btn").click();
+    await expect(page.getByTestId("onboarding-modal")).toBeHidden();
+
+    await page.getByTestId("map-legend-btn").click();
+    await expect(page.getByTestId("map-legend-popover")).toBeVisible();
+    await page.getByTestId("map-legend-btn").click();
+
+    await page.getByTestId("nyc-search-input").click();
+    await expect(page.getByTestId("nyc-search-results")).toBeVisible();
+
     expect(consoleErrors).toEqual([]);
   });
 
@@ -195,16 +209,24 @@ test.describe("Gate 3 — Streetlight.nyc Bilingual Offline-First PWA E2E", () =
     await page.getByTestId("suite-asp-link").click();
     await page.waitForURL("**/en/asp");
 
-    // Verify bilingual toggle works on /asp route too
+    // Verify bilingual toggle & 14-day ASP calendar popover work on /asp route
     await expect(page.getByTestId("asp-status-banner")).toBeVisible();
+    await page.getByTestId("asp-status-banner").click();
+    await expect(page.getByTestId("asp-calendar-popover")).toBeVisible();
+    await page.getByTestId("asp-status-banner").click();
+
     await page.getByTestId("locale-es-btn").click();
     await page.waitForURL("**/es/asp");
     await expect(page.getByTestId("tab-map-btn")).toHaveText("Mapa de Campo");
     await page.getByTestId("locale-en-btn").click();
     await page.waitForURL("**/en/asp");
 
-    // Sign in pseudonymously and locate S-406941 sign pole on Clinton St
+    // Sign in pseudonymously, check Tier 2 progression popover, and locate S-406941 sign pole on Clinton St
     await signInViaUi(page, `asp-driver-${runNonce}@nyc.example`);
+    await page.getByTestId("user-profile-strip").click();
+    await expect(page.getByTestId("tier-progress-popover")).toBeVisible();
+    await page.getByTestId("user-profile-strip").click();
+
     const signCard = page.locator('[data-testid^="asset-card-sign:S-406941:"]').first();
     await expect(signCard).toBeVisible();
     await expect(page.getByTestId("asset-card-blockface:41021:E")).toBeVisible();
@@ -223,8 +245,8 @@ test.describe("Gate 3 — Streetlight.nyc Bilingual Offline-First PWA E2E", () =
     await expect(page.getByTestId("primary-webp-ready")).toBeVisible();
     await expect(page.getByTestId("submit-capture-btn")).toBeDisabled();
 
-    // Pause briefly so Chromium's synthetic fake-camera pattern rotates to a distinct Shot 2 frame (passes dHash anti-copy guard)
-    await page.waitForTimeout(1400);
+    // Pause so Chromium's synthetic fake-camera pattern rotates to a distinct Shot 2 frame (passes dHash anti-copy guard)
+    await page.waitForTimeout(2300);
     await page.getByTestId("shutter-anchor-btn").click();
     await expect(page.getByTestId("anchor-webp-ready")).toBeVisible();
     await page.getByTestId("asp-sign-claim-missing_sign").click();

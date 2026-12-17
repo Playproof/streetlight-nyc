@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { CheckSquare, RefreshCw } from "lucide-react";
 import { fetchNextReviewCard, submitPeerVote } from "@/lib/api";
 import type { ReviewCard, SuiteApp } from "@/lib/types";
 import { MtaBullet } from "./MtaBullet";
@@ -39,6 +40,7 @@ export function SwipeQueuePanel({
   const tAsp = useTranslations("asp");
   const tStructures = useTranslations("structures");
   const tStatuses = useTranslations("statuses");
+  const tHud = useTranslations("hud");
 
   const [moduleFilter, setModuleFilter] = useState<"all" | SuiteApp>(defaultModule);
   const [card, setCard] = useState<ReviewCard | null>(null);
@@ -159,7 +161,6 @@ export function SwipeQueuePanel({
       onVoteRecorded();
       await loadNext();
     } catch {
-      // Recover cleanly from 409 (already resolved) or 403 (expired assignment) by advancing queue
       await loadNext();
     } finally {
       setVoting(false);
@@ -168,9 +169,12 @@ export function SwipeQueuePanel({
 
   if (!isAuthenticated) {
     return (
-      <section className="sl-panel" data-testid="review-panel">
-        <h2 className="sl-section-title">{t("title")}</h2>
-        <p className="sl-muted">{tMap("signInRequired")}</p>
+      <section
+        className="rounded-xl border border-sl-border bg-sl-bg p-5 text-center space-y-1.5"
+        data-testid="review-panel"
+      >
+        <h2 className="text-sm font-bold text-sl-ink">{t("title")}</h2>
+        <p className="text-xs text-sl-muted">{tMap("signInRequired")}</p>
       </section>
     );
   }
@@ -186,16 +190,37 @@ export function SwipeQueuePanel({
       : null;
 
   return (
-    <section className="sl-panel" data-testid="review-panel">
-      <div className="sl-panel-header">
-        <div>
-          <h2 className="sl-section-title">{t("title")}</h2>
-          <p className="sl-muted">{t("subtitle")}</p>
-        </div>
-        <div className="sl-btn-group">
+    <section className="space-y-3" data-testid="review-panel">
+      <div className="space-y-2 pb-2.5 border-b border-sl-border">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-bold text-sl-ink">{t("title")}</h2>
+              <span className="px-2 py-0.5 rounded-full border text-xs font-bold sl-badge-amber">
+                {tHud("bountyVote")}
+              </span>
+            </div>
+            <p className="text-xs text-sl-muted mt-0.5">{t("subtitle")}</p>
+          </div>
           <button
             type="button"
-            className={`sl-btn sl-btn-compact ${moduleFilter === "all" ? "sl-btn-active" : ""}`}
+            onClick={loadNext}
+            disabled={loading}
+            className="h-8 px-2.5 rounded-lg border border-sl-border bg-sl-surface hover:bg-sl-surface-alt inline-flex items-center gap-1 text-xs font-semibold text-sl-ink disabled:opacity-45 shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            <span>{t("refreshBtn")}</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            className={`h-7 px-2.5 rounded-lg border text-xs font-semibold transition ${
+              moduleFilter === "all"
+                ? "bg-sl-ink text-sl-bg border-sl-ink"
+                : "bg-sl-surface text-sl-muted border-sl-border hover:text-sl-ink"
+            }`}
             onClick={() => setModuleFilter("all")}
             data-testid="review-filter-all"
           >
@@ -203,7 +228,11 @@ export function SwipeQueuePanel({
           </button>
           <button
             type="button"
-            className={`sl-btn sl-btn-compact ${moduleFilter === "transit" ? "sl-btn-active" : ""}`}
+            className={`h-7 px-2.5 rounded-lg border text-xs font-semibold transition ${
+              moduleFilter === "transit"
+                ? "bg-sl-ink text-sl-bg border-sl-ink"
+                : "bg-sl-surface text-sl-muted border-sl-border hover:text-sl-ink"
+            }`}
             onClick={() => setModuleFilter("transit")}
             data-testid="review-filter-transit"
           >
@@ -211,20 +240,24 @@ export function SwipeQueuePanel({
           </button>
           <button
             type="button"
-            className={`sl-btn sl-btn-compact ${moduleFilter === "asp" ? "sl-btn-active" : ""}`}
+            className={`h-7 px-2.5 rounded-lg border text-xs font-semibold transition ${
+              moduleFilter === "asp"
+                ? "bg-sl-ink text-sl-bg border-sl-ink"
+                : "bg-sl-surface text-sl-muted border-sl-border hover:text-sl-ink"
+            }`}
             onClick={() => setModuleFilter("asp")}
             data-testid="review-filter-asp"
           >
             {t("filterAsp")}
           </button>
-          <button type="button" className="sl-btn sl-btn-compact" onClick={loadNext} disabled={loading}>
-            {t("refreshBtn")}
-          </button>
         </div>
       </div>
 
       {lastResult && (
-        <div className="sl-status-callout" data-testid="vote-result-banner">
+        <div
+          className="rounded-xl border px-3 py-2 text-xs font-semibold sl-badge-emerald"
+          data-testid="vote-result-banner"
+        >
           {t("lastVoteResult", {
             status: formatStatusKey(lastResult.statusKey),
             weight: lastResult.weight
@@ -233,39 +266,56 @@ export function SwipeQueuePanel({
       )}
 
       {loading && !card ? (
-        <div className="sl-empty-box" data-testid="review-loading">
+        <div
+          className="rounded-xl border border-sl-border bg-sl-bg p-6 text-center text-xs text-sl-muted"
+          data-testid="review-loading"
+        >
           {t("loadingQueue")}
         </div>
       ) : !card ? (
-        <div className="sl-empty-box" data-testid="review-empty">
+        <div
+          className="rounded-xl border border-sl-border bg-sl-bg p-6 text-center text-xs text-sl-muted"
+          data-testid="review-empty"
+        >
           {t("emptyQueue")}
         </div>
       ) : (
-        <div className="sl-review-card" key={card.submission_id} data-testid="review-card">
-          <div className="sl-review-meta">
-            <div>
-              <div className="sl-eyebrow">
+        <div
+          className="rounded-xl border border-sl-border bg-sl-bg p-3.5 space-y-3"
+          key={card.submission_id}
+          data-testid="review-card"
+        >
+          <div className="flex items-start justify-between gap-2 pb-2 border-b border-sl-border">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-sl-muted">
                 {card.borough} · {card.external_key} ·{" "}
                 {tStructures(normalizeStructureKey(card.structure_type))}
               </div>
-              <h3 className="sl-station-heading">
+              <h3 className="text-sm font-bold text-sl-ink mt-0.5">
                 {String(card.official_meta.stop_name || card.external_key)}
               </h3>
             </div>
-            <div className="sl-route-row">
-              {dayBadge && <span className="sl-day-bullet">{dayBadge}</span>}
+            <div className="flex flex-wrap gap-1 shrink-0">
+              {dayBadge && (
+                <span className="px-2 py-0.5 rounded-full bg-sl-ink text-sl-bg text-xs font-extrabold">
+                  {dayBadge}
+                </span>
+              )}
               {routes.map((r) => (
                 <MtaBullet key={r} route={r} />
               ))}
             </div>
           </div>
 
-          <div className="sl-photo-grid">
-            <figure className="sl-photo-frame">
-              <figcaption>{t("primaryPhotoLabel")}</figcaption>
+          <div className={`grid gap-2.5 ${card.anchor_photo_url ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1"}`}>
+            <figure className="rounded-lg border border-sl-border bg-sl-surface overflow-hidden">
+              <figcaption className="px-2.5 py-1.5 text-xs font-bold text-sl-muted border-b border-sl-border">
+                {t("primaryPhotoLabel")}
+              </figcaption>
               <img
                 src={card.photo_url}
                 alt={t("primaryPhotoLabel")}
+                className="w-full max-h-72 object-contain bg-[#0e1116]"
                 onLoad={() => {
                   imageLoadedAtRef.current = performance.now();
                 }}
@@ -274,82 +324,98 @@ export function SwipeQueuePanel({
             </figure>
 
             {card.anchor_photo_url && (
-              <figure className="sl-photo-frame">
-                <figcaption>{t("anchorPhotoLabel")}</figcaption>
+              <figure className="rounded-lg border border-sl-border bg-sl-surface overflow-hidden">
+                <figcaption className="px-2.5 py-1.5 text-xs font-bold text-sl-muted border-b border-sl-border">
+                  {t("anchorPhotoLabel")}
+                </figcaption>
                 <img
                   src={card.anchor_photo_url}
                   alt={t("anchorPhotoLabel")}
+                  className="w-full max-h-72 object-contain bg-[#0e1116]"
                   data-testid="review-anchor-img"
                 />
               </figure>
             )}
           </div>
 
-          <div className="sl-claim-summary">
-            <div>
-              <span className="sl-eyebrow">{t("claimedStateLabel")}</span>
-              <div className="sl-code-chip" data-testid="review-claimed-summary">
+          <div className="space-y-2 text-xs">
+            <div className="rounded-lg border px-2.5 py-2 sl-badge-amber">
+              <div className="font-bold uppercase tracking-wider">{t("claimedStateLabel")}</div>
+              <div className="font-semibold mt-0.5" data-testid="review-claimed-summary">
                 {formatLocalizedClaim(card)}
               </div>
             </div>
+
             {dotDesc && (
-              <div>
-                <span className="sl-eyebrow">{t("dotOfficialLabel")}</span>
-                <div className="sl-code-chip">{dotDesc}</div>
-              </div>
-            )}
-            {card.live_outage && (
-              <div>
-                <span className="sl-eyebrow">{t("mtaStatusLabel")}</span>
-                <div className="sl-meta-tag">
-                  {card.live_outage.is_out ? tMap("mtaOutTag") : tMap("mtaOkTag")}
+              <div className="rounded-lg border border-sl-border bg-sl-surface px-2.5 py-2">
+                <div className="font-bold uppercase tracking-wider text-sl-muted">
+                  {t("dotOfficialLabel")}
                 </div>
+                <div className="font-mono text-sl-ink mt-0.5">{dotDesc}</div>
               </div>
             )}
-            <div>
-              <span className="sl-eyebrow">{t("capturedAtLabel")}</span>
-              <div className="sl-meta-tag" data-testid="review-captured-at">
-                {new Date(card.captured_at).toLocaleString("en-US", {
-                  timeZone: "America/New_York",
-                  dateStyle: "short",
-                  timeStyle: "short"
-                })}{" "}
-                NYC
+
+            <div className="flex flex-wrap gap-2">
+              {card.live_outage && (
+                <div className="rounded-lg border border-sl-border bg-sl-surface px-2.5 py-1.5">
+                  <span className="text-sl-muted font-semibold">{t("mtaStatusLabel")}: </span>
+                  <span className="font-bold text-sl-ink">
+                    {card.live_outage.is_out ? tMap("mtaOutTag") : tMap("mtaOkTag")}
+                  </span>
+                </div>
+              )}
+
+              <div
+                className="rounded-lg border border-sl-border bg-sl-surface px-2.5 py-1.5"
+                data-testid="review-captured-at"
+              >
+                <span className="text-sl-muted font-semibold">{t("capturedAtLabel")}: </span>
+                <span className="font-mono font-semibold text-sl-ink">
+                  {new Date(card.captured_at).toLocaleString("en-US", {
+                    timeZone: "America/New_York",
+                    dateStyle: "short",
+                    timeStyle: "short"
+                  })}{" "}
+                  NYC
+                </span>
               </div>
+
+              {card.sweep_nyc && (
+                <div className="rounded-lg border border-sl-border bg-sl-surface px-2.5 py-1.5">
+                  <span className="text-sl-muted font-semibold">{t("sweepStatusLabel")}: </span>
+                  <span className="font-semibold text-sl-ink">
+                    {card.sweep_nyc.swept_logged
+                      ? `${tAsp("sweepLogged")}${
+                          card.sweep_nyc.date_visited
+                            ? ` (${new Date(card.sweep_nyc.date_visited).toLocaleString("en-US", {
+                                timeZone: "America/New_York",
+                                dateStyle: "short",
+                                timeStyle: "short"
+                              })})`
+                            : ""
+                        }`
+                      : tAsp("sweepNone")}
+                  </span>
+                </div>
+              )}
             </div>
-            {card.sweep_nyc && (
-              <div>
-                <span className="sl-eyebrow">{t("sweepStatusLabel")}</span>
-                <div className="sl-meta-tag">
-                  {card.sweep_nyc.swept_logged
-                    ? `${tAsp("sweepLogged")}${
-                        card.sweep_nyc.date_visited
-                          ? ` (${new Date(card.sweep_nyc.date_visited).toLocaleString("en-US", {
-                              timeZone: "America/New_York",
-                              dateStyle: "short",
-                              timeStyle: "short"
-                            })})`
-                          : ""
-                      }`
-                    : tAsp("sweepNone")}
-                </div>
-              </div>
-            )}
           </div>
 
-          <div className="sl-verdict-bar">
+          <div className="flex flex-wrap gap-1.5 pt-1">
             <button
               type="button"
-              className="sl-btn sl-btn-confirm"
+              className="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-45"
+              style={{ backgroundColor: "var(--sl-emerald)" }}
               disabled={voting}
               onClick={() => handleVerdict("confirm")}
               data-testid="verdict-confirm-btn"
             >
-              {t("verdictConfirm")}
+              <CheckSquare className="w-3.5 h-3.5" />
+              <span>{t("verdictConfirm")}</span>
             </button>
             <button
               type="button"
-              className="sl-btn"
+              className="h-8 px-2.5 rounded-lg border border-sl-border bg-sl-surface hover:bg-sl-surface-alt text-xs font-semibold text-sl-ink disabled:opacity-45"
               disabled={voting}
               onClick={() => handleVerdict("reject_wrong_state")}
               data-testid="verdict-wrong-state-btn"
@@ -358,7 +424,7 @@ export function SwipeQueuePanel({
             </button>
             <button
               type="button"
-              className="sl-btn"
+              className="h-8 px-2.5 rounded-lg border border-sl-border bg-sl-surface hover:bg-sl-surface-alt text-xs font-semibold text-sl-ink disabled:opacity-45"
               disabled={voting}
               onClick={() => handleVerdict("reject_bad_photo")}
               data-testid="verdict-bad-photo-btn"
@@ -367,7 +433,7 @@ export function SwipeQueuePanel({
             </button>
             <button
               type="button"
-              className="sl-btn"
+              className="h-8 px-2.5 rounded-lg border border-sl-border bg-sl-surface hover:bg-sl-surface-alt text-xs font-semibold text-sl-ink disabled:opacity-45"
               disabled={voting}
               onClick={() => handleVerdict("reject_wrong_station")}
             >
@@ -375,7 +441,8 @@ export function SwipeQueuePanel({
             </button>
             <button
               type="button"
-              className="sl-btn sl-btn-danger"
+              className="h-8 px-2.5 rounded-lg text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-45"
+              style={{ backgroundColor: "var(--sl-red)" }}
               disabled={voting}
               onClick={() => handleVerdict("flag_pii")}
               data-testid="verdict-flag-pii-btn"

@@ -1,0 +1,19 @@
+{
+  "name": "Streetlight.nyc — NYC Civic Ground Truth",
+  "short_name": "Streetlight",
+  "description": "Open-source, bilingual (EN | ES), offline-first NYC Transit Accessibility and Curb & Alternate Side Parking ground-truth PWA.",
+  "start_url": "/en/asp",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FAFAF9",
+  "theme_color": "#111318",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -2,11 +2,16 @@ import { defineConfig, devices } from "@playwright/test";
 import path from "path";
 
 const repoRoot = path.resolve(__dirname, "..");
-const pyExe = path.join(repoRoot, "backend", ".venv", "Scripts", "python.exe");
+const isWin = process.platform === "win32";
+const defaultPyExe = isWin
+  ? path.join(repoRoot, "backend", ".venv", "Scripts", "python.exe")
+  : path.join(repoRoot, "backend", ".venv", "bin", "python");
+const pyExe = process.env.PLAYWRIGHT_PYTHON || defaultPyExe;
+const npmCmd = isWin ? "npm.cmd" : "npm";
 
 export default defineConfig({
   testDir: "./e2e",
-  timeout: 60_000,
+  timeout: 90_000,
   fullyParallel: false,
   workers: 1,
   reporter: "list",
@@ -47,7 +52,7 @@ export default defineConfig({
       }
     },
     {
-      command: "npm.cmd run start",
+      command: `${npmCmd} run start`,
       cwd: __dirname,
       url: "http://localhost:3000/en",
       reuseExistingServer: false,
